@@ -96,6 +96,16 @@ python app.py
 ```
 Invite the bot to a channel (`/invite @IT Helpdesk`) and just type the problem there, DM the bot, or type `/ithelp I forgot my password`.
 
+### 7. Keep it running (Railway)
+
+Socket Mode makes only outbound connections, so the bot runs on any host with no public URL or open ports. The repo has a `Dockerfile` and `railway.json` (single replica, restart always).
+
+1. railway.com → New Project → Deploy from GitHub repo → pick this repo.
+2. Service → Variables → Raw Editor → paste the contents of your `.env` → Deploy.
+3. Logs should show `IT helpdesk bot is running`. Stop any local copy so only one instance answers.
+
+Analytics live in SQLite at `/app/data`; attach a Railway volume there to keep them across redeploys.
+
 ## Tests
 ```bash
 pytest -q
