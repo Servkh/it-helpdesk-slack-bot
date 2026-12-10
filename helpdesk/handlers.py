@@ -35,12 +35,15 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         profile = info["user"].get("profile", {})
         return profile.get("real_name") or profile.get("display_name") or user_id
 
-    def answer_in_thread(event: dict, client, text: str, in_dm: bool) -> None:
+    def answer_in_thread(event: dict, client, text: str, in_dm: bool, auto: bool = False) -> None:
         channel, user, ts = event["channel"], event["user"], event["ts"]
         thread_ts = event.get("thread_ts") or ts
-        _try(client.reactions_add, channel=channel, timestamp=ts, name=THINKING_EMOJI)
+        if not auto:  # in auto mode most messages get no reply, so don't flash a reaction on them
+            _try(client.reactions_add, channel=channel, timestamp=ts, name=THINKING_EMOJI)
         try:
-            reply = service.handle(text, user)
+            reply = service.handle(text, user, auto=auto)
+            if reply is None:
+                return
             fallback, blocks = slack_ui.render_reply(reply, s)
             if reply.ephemeral and not in_dm:
                 # PHI warning: only the sender sees it, so the rest of the channel isn't drawn to the message.
@@ -57,10 +60,21 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         answer_in_thread(event, client, text or "hello", in_dm=False)
 
     @app.event("message")
-    def on_direct_message(event, client):
-        if event.get("channel_type") != "im" or event.get("subtype") or event.get("bot_id"):
+    def on_message(event, client, context):
+        if event.get("subtype") or event.get("bot_id"):
+            return  # edits, joins, bot posts
+        text = event.get("text", "")
+        if event.get("channel_type") == "im":
+            answer_in_thread(event, client, text, in_dm=True)
             return
-        answer_in_thread(event, client, event.get("text", ""), in_dm=True)
+        # Plain message in a channel the bot was invited to (Slack only sends those).
+        if not s.auto_answer or event.get("channel") == s.oncall_channel:
+            return
+        if f"<@{context.get('bot_user_id')}>" in text:
+            return  # @mentions are handled by on_mention
+        if event.get("thread_ts") and event.get("thread_ts") != event.get("ts"):
+            return  # replies inside a thread are people talking to each other
+        answer_in_thread(event, client, text, in_dm=False, auto=True)
 
     @app.command("/ithelp")
     def on_command(ack, command, respond):

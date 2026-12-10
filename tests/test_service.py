@@ -100,3 +100,46 @@ def test_ticket_without_jira_returns_none(kb, settings, analytics):
     svc, _ = make(kb, settings, analytics, jira=None)
     r = svc.handle("printer jammed", "U1")
     assert svc.open_ticket(r.interaction_id, "x") is None
+
+
+# ---- auto mode: plain channel messages without an @mention -------------------------------
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("chatter", [
+    "thanks for the help everyone",
+    "lunch is here in the break room",
+    "the staff meeting moved to 3pm",
+    "ok",
+    "hi",
+    "symptoms of sepsis in elderly patients",
+])
+def test_auto_mode_stays_silent_on_chatter(kb, settings, analytics, chatter):
+    svc, spy = make(kb, settings, analytics)
+    assert svc.handle(chatter, "U1", auto=True) is None
+    assert spy.questions == []  # no AI call spent on chatter
+    assert analytics.summary()["total"] == 0
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("I forgot my password again", "quick"),
+    ("Epic says my session is already in use", "answer"),
+    ("my badge does not work on the reader", "answer"),
+])
+def test_auto_mode_answers_it_questions(kb, settings, analytics, question, kind):
+    svc, _ = make(kb, settings, analytics)
+    assert svc.handle(question, "U1", auto=True).kind == kind
+
+
+def test_auto_mode_still_warns_about_phi(kb, settings, analytics):
+    svc, _ = make(kb, settings, analytics)
+    assert svc.handle("MRN 1234567 chart won't open", "U1", auto=True).kind == "phi_blocked"
+
+
+def test_auto_mode_silent_when_model_finds_nothing(kb, settings, analytics):
+    class NothingAnswerer:
+        def answer(self, q, p):
+            return Answer(text="Not in the docs.", confidence="none")
+    svc = HelpdeskService(settings, kb, NothingAnswerer(), analytics)
+    assert svc.handle("great job on the audit team", "U1", auto=True) is None
+    assert svc.handle("great job on the audit team", "U1").kind == "answer"  # direct asks still get a reply

@@ -72,7 +72,14 @@ class HelpdeskService:
         self.pending = _PendingStore()
 
     # ---- incoming questions -------------------------------------------------------------
-    def handle(self, text: str, user_id: str) -> Reply:
+    # In channels the bot answers without being @mentioned, so it must stay quiet unless it has
+    # something useful: a real question that clearly matches the knowledge base.
+    AUTO_MIN_WORDS = 3
+    AUTO_MIN_SCORE = 4.0
+
+    def handle(self, text: str, user_id: str, auto: bool = False) -> Reply | None:
+        """Answer a message. With auto=True (unprompted channel message) returns None when the
+        bot should stay silent: small talk, clinical chatter, or nothing relevant in the docs."""
         iid = uuid.uuid4().hex[:12]
         text = text.strip()
 
@@ -83,6 +90,8 @@ class HelpdeskService:
                          text=", ".join(scan.kinds))
 
         r = route(text)
+        if auto and (r.intent in (Intent.GREETING, Intent.CLINICAL) or len(text.split()) < self.AUTO_MIN_WORDS):
+            return None
         if r.intent is Intent.GREETING:
             return Reply(kind="greeting", interaction_id=iid, intent=r.intent)
 
@@ -100,8 +109,12 @@ class HelpdeskService:
             return Reply(kind="quick", interaction_id=iid, intent=r.intent, urgent=r.urgent, sources=sources)
 
         passages = self.kb.search(text, k=4)
+        if auto and (not passages or passages[0].score < self.AUTO_MIN_SCORE):
+            return None  # not an IT question we can help with; don't spend an AI call on it
         answer = self.answerer.answer(text, passages) if passages else Answer(
             text="I couldn't find this in the IT knowledge base.", confidence="none", model_used=False)
+        if auto and answer.confidence == "none":
+            return None
         topic = (answer.sources or passages or [None])[0]
         self.analytics.record(
             iid, user_id, r.intent.value,

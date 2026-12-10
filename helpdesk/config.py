@@ -23,6 +23,8 @@ class Settings:
     slack_bot_token: str = field(default_factory=lambda: _env("SLACK_BOT_TOKEN"))
     slack_app_token: str = field(default_factory=lambda: _env("SLACK_APP_TOKEN"))
     oncall_channel: str = field(default_factory=lambda: _env("ONCALL_CHANNEL"))
+    # Answer plain channel messages (no @mention) in channels the bot has been invited to.
+    auto_answer: bool = field(default_factory=lambda: _env("AUTO_ANSWER", "on").lower() in {"on", "true", "1", "yes"})
     admin_user_ids: tuple[str, ...] = field(
         default_factory=lambda: tuple(u for u in _env("ADMIN_USER_IDS").split(",") if u)
     )

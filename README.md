@@ -20,13 +20,15 @@ Built for the reality of a hospital or clinic: users are doctors and nurses betw
 
 Every answer ends with **✅ That fixed it / 🎫 Still stuck, open a ticket / 🚨 Blocking patient care**. The ticket includes the question, what the bot already suggested, and a link back to the Slack thread, so the user never has to repeat themselves.
 
+**No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread only when the message clearly matches the knowledge base. It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
+
 The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, top topics, urgent escalations, and PHI blocks.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    U[Clinician in Slack<br/>DM · @mention · /ithelp] --> P{PHI check}
+    U[Clinician in Slack<br/>DM · channel message · @mention · /ithelp] --> P{PHI check}
     P -- looks like patient data --> W[Private warning<br/>nothing sent or stored]
     P -- clean --> R{Router}
     R -- password / MFA --> Q[Instant self-service buttons]
@@ -92,13 +94,13 @@ Without these, the bot reads `kb/*.md` and shows the phone number instead of ope
 ```bash
 python app.py
 ```
-DM the bot, `@IT Helpdesk` it in a channel, or type `/ithelp I forgot my password`.
+Invite the bot to a channel (`/invite @IT Helpdesk`) and just type the problem there, DM the bot, or type `/ithelp I forgot my password`.
 
 ## Tests
 ```bash
 pytest -q
 ```
-54 tests cover PHI detection, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, and the full flow. They use fakes, so they run offline in under a second.
+65 tests cover PHI detection, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, staying quiet on channel chatter, and the full flow. They use fakes, so they run offline in under a second.
 
 ## Production next steps
 - Use AI under a HIPAA BAA (Claude through AWS Bedrock or the Anthropic API with a signed BAA) and keep the PHI guard as a second layer.
