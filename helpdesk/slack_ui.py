@@ -128,6 +128,15 @@ def resolved_blocks(original_blocks: list[dict]) -> list[dict]:
     return kept + [_context("✅ Glad that worked! Marked as resolved.")]
 
 
+def no_docs_ticket(ticket: Ticket, urgent: bool, s: Settings) -> tuple[str, list[dict]]:
+    """Reply when the knowledge base has no guide and a ticket was opened automatically."""
+    text = (f"I couldn't find a guide for this, so I've created a ticket for you: *<{ticket.url}|{ticket.key}>*.\n"
+            "The IT team will follow up directly in the ticket.")
+    if urgent:
+        text += f"\nIf a patient is waiting, call the Service Desk at *{s.service_desk_phone}*, option 1."
+    return f"I couldn't find a guide for this, so I've created ticket {ticket.key}.", [_section(text)]
+
+
 def ticket_blocks(original_blocks: list[dict], ticket: Ticket | None, urgent: bool, s: Settings) -> list[dict]:
     kept = [b for b in original_blocks if b.get("block_id") != FEEDBACK_BLOCK_ID]
     if ticket:

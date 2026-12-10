@@ -35,6 +35,26 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         profile = info["user"].get("profile", {})
         return profile.get("real_name") or profile.get("display_name") or user_id
 
+    def render(reply, client, user_id: str, channel: str = "", ts: str = "") -> tuple[str, list[dict]]:
+        """Blocks for a reply. For no_docs, opens the Jira ticket first; if that fails the user
+        gets the normal answer with the ticket buttons instead."""
+        if reply.kind == "no_docs":
+            link = _try(client.chat_getPermalink, channel=channel, message_ts=ts) if channel and ts else None
+            permalink = link["permalink"] if link else ""
+            try:
+                ticket = service.open_ticket(reply.interaction_id, display_name(client, user_id),
+                                             urgent=reply.urgent, slack_link=permalink)
+            except Exception:
+                log.exception("Automatic ticket creation failed")
+                ticket = None
+            if ticket:
+                if reply.urgent and s.oncall_channel:
+                    text, blocks = slack_ui.oncall_alert(user_id, ticket, permalink)
+                    _try(client.chat_postMessage, channel=s.oncall_channel, text=text, blocks=blocks)
+                return slack_ui.no_docs_ticket(ticket, reply.urgent, s)
+            reply.kind = "answer"
+        return slack_ui.render_reply(reply, s)
+
     def answer_in_thread(event: dict, client, text: str, in_dm: bool, auto: bool = False) -> None:
         channel, user, ts = event["channel"], event["user"], event["ts"]
         thread_ts = event.get("thread_ts") or ts
@@ -44,7 +64,7 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
             reply = service.handle(text, user, auto=auto)
             if reply is None:
                 return
-            fallback, blocks = slack_ui.render_reply(reply, s)
+            fallback, blocks = render(reply, client, user, channel, ts)
             if reply.ephemeral and not in_dm:
                 # PHI warning: only the sender sees it, so the rest of the channel isn't drawn to the message.
                 client.chat_postEphemeral(channel=channel, user=user, thread_ts=thread_ts, text=fallback, blocks=blocks)
@@ -77,11 +97,11 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         answer_in_thread(event, client, text, in_dm=False, auto=True)
 
     @app.command("/ithelp")
-    def on_command(ack, command, respond):
+    def on_command(ack, command, respond, client):
         ack()
         text = command.get("text", "").strip()
         reply = service.handle(text or "hello", command["user_id"])
-        fallback, blocks = slack_ui.render_reply(reply, s)
+        fallback, blocks = render(reply, client, command["user_id"])
         respond(response_type="ephemeral", text=fallback, blocks=blocks)
 
     # ---- feedback buttons ---------------------------------------------------------------

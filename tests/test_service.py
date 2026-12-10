@@ -151,3 +151,46 @@ def test_auto_mode_replies_when_docs_miss_but_user_needs_help(kb, settings, anal
             return Answer(text="Our articles don't cover this; flagging for IT.", confidence="none", needs_human=True)
     svc = HelpdeskService(settings, kb, GapAnswerer(), analytics)
     assert svc.handle("Hi, I can't sign in to telehealth", "U1", auto=True).kind == "answer"
+
+
+class GapAnswer:
+    """Model says: not in the docs, but this person needs IT."""
+    def answer(self, q, p):
+        return Answer(text="Our articles don't cover this.", confidence="none", needs_human=True)
+
+
+def test_uncovered_request_is_flagged_for_an_automatic_ticket(kb, settings, analytics):
+    jira = FakeJira()
+    svc = HelpdeskService(settings, kb, GapAnswer(), analytics, jira)
+    reply = svc.handle("The fax server in radiology keeps rejecting outbound faxes", "U1")
+    assert reply.kind == "no_docs"
+    ticket = svc.open_ticket(reply.interaction_id, "Dr. Lee", urgent=reply.urgent)
+    assert ticket.key == "ITHELP-7"
+    assert "fax server" in jira.created[0]["question"]
+
+
+def test_uncovered_request_without_jira_falls_back_to_buttons(kb, settings, analytics):
+    svc = HelpdeskService(settings, kb, GapAnswer(), analytics, None)
+    assert svc.handle("The fax server in radiology keeps rejecting outbound faxes", "U1").kind == "answer"
+
+
+def test_chatter_never_gets_a_ticket(kb, settings, analytics):
+    class Chatter:
+        def answer(self, q, p):
+            return Answer(text="Not IT.", confidence="none", needs_human=False)
+    svc = HelpdeskService(settings, kb, Chatter(), analytics, FakeJira())
+    assert svc.handle("thanks so much for the printer help earlier", "U1").kind == "answer"
+    assert svc.handle("great job on the audit team everyone", "U1", auto=True) is None
+
+
+def test_no_docs_ticket_message(settings):
+    from helpdesk.slack_ui import no_docs_ticket
+    fallback, blocks = no_docs_ticket(Ticket(key="ITS-12", url="https://x/browse/ITS-12"), False, settings)
+    text = blocks[0]["text"]["text"]
+    assert "couldn't find a guide" in text and "ITS-12" in text and "follow up directly in the ticket" in text
+
+
+def test_channel_message_with_weak_match_but_it_wording_gets_a_ticket(kb, settings, analytics):
+    svc = HelpdeskService(settings, kb, GapAnswer(), analytics, FakeJira())
+    assert svc.handle("Outlook keeps crashing when I open attachments", "U1", auto=True).kind == "no_docs"
+    assert svc.handle("anyone know if the parking garage is open late tonight?", "U1", auto=True) is None

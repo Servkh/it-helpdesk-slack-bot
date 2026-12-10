@@ -33,7 +33,9 @@ You help with IT only. If asked for clinical, medication or diagnostic advice, d
 sentence and point to the clinical resources the user normally uses.
 
 Set needs_human to true when the fix requires IT staff (hardware swap, access approval, \
-identity verification, an outage) or the user is blocked from caring for a patient."""
+identity verification, an outage), the user is blocked from caring for a patient, or the user \
+describes a real IT problem or request that the passages don't cover. Set it to false for \
+thanks, small talk and messages that aren't asking IT for anything."""
 
 ANSWER_SCHEMA = {
     "type": "object",

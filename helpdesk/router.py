@@ -36,6 +36,20 @@ _CLINICAL = re.compile(
     re.I,
 )
 _IT_WORDS = re.compile(r"\b(epic|order set|print|login|access|template|smartphrase|screen|button|error|app|portal)\b", re.I)
+# Wording that signals a tech problem or request even when no help article matches it, so a
+# channel message like "Outlook keeps crashing" still reaches the model (and can get a ticket).
+_PROBLEM = re.compile(
+    r"\b(can'?t|can\u2019t|cannot|won'?t|won\u2019t|isn'?t|isn\u2019t|doesn'?t|doesn\u2019t|not (?:working|loading|opening|connecting|printing|syncing)"
+    r"|error|crash\w*|broken|offline|frozen|freez\w*|stuck|keeps|dropping|slow|fail\w*|install\w*|access|log ?in|sign ?in|reset|unlock"
+    r"|outlook|email|wi-?fi|network|vpn|laptop|computer|monitor|phone|scanner|fax|teams|zoom|software|license)\b",
+    re.I,
+)
+
+
+def looks_like_it_problem(text: str) -> bool:
+    return bool(_PROBLEM.search(text))
+
+
 _GREETING = re.compile(r"^\s*(hi|hello|hey|help|good (?:morning|afternoon|evening))[!. ]*$", re.I)
 
 

@@ -17,12 +17,12 @@ from .config import Settings
 from .jira import JiraClient, Ticket
 from .knowledge import KnowledgeBase, Passage
 from .llm import Answer, Answerer
-from .router import Intent, route
+from .router import Intent, looks_like_it_problem, route
 
 
 @dataclass
 class Reply:
-    kind: str  # phi_blocked | greeting | clinical | quick | answer
+    kind: str  # phi_blocked | greeting | clinical | quick | answer | no_docs
     interaction_id: str
     text: str = ""
     answer: Answer | None = None
@@ -109,10 +109,12 @@ class HelpdeskService:
             return Reply(kind="quick", interaction_id=iid, intent=r.intent, urgent=r.urgent, sources=sources)
 
         passages = self.kb.search(text, k=4)
-        if auto and (not passages or passages[0].score < self.AUTO_MIN_SCORE):
-            return None  # not an IT question we can help with; don't spend an AI call on it
-        answer = self.answerer.answer(text, passages) if passages else Answer(
-            text="I couldn't find this in the IT knowledge base.", confidence="none", model_used=False)
+        weak_match = not passages or passages[0].score < self.AUTO_MIN_SCORE
+        if auto and weak_match and not looks_like_it_problem(text):
+            return None  # neither matches the docs nor sounds like IT trouble; don't spend an AI call on it
+        # Ask the model even with no matching passages: it decides between chatter (stay quiet)
+        # and a real request the docs don't cover (open a ticket).
+        answer = self.answerer.answer(text, passages)
         # Unprompted channel message the docs don't cover: stay quiet if it's chatter, but if the
         # model says someone needs IT help ("can't sign in to telehealth"), reply and offer a ticket.
         if auto and answer.confidence == "none" and not answer.needs_human:
@@ -124,7 +126,10 @@ class HelpdeskService:
             confidence=answer.confidence, urgent=r.urgent or answer.needs_human,
         )
         self.pending.put(iid, _Pending(text, answer.text, r.urgent, time.time()))
-        return Reply(kind="answer", interaction_id=iid, answer=answer, urgent=r.urgent,
+        # Not in the knowledge base but a real request for IT help: the handler opens a ticket
+        # right away instead of asking the user to click a button.
+        kind = "no_docs" if (answer.confidence == "none" and answer.needs_human and self.jira) else "answer"
+        return Reply(kind=kind, interaction_id=iid, answer=answer, urgent=r.urgent,
                      intent=r.intent, sources=answer.sources)
 
     # ---- feedback buttons ---------------------------------------------------------------
