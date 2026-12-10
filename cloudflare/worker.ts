@@ -4,7 +4,7 @@
 // connections and listens on no port, so nothing here proxies traffic to it. This Worker's
 // one job is to keep exactly one container running:
 //   - ensure() starts the container if it is not running (first deploy, crash, host restart),
-//     restarts it when a new Worker version was deployed (so code changes go live), and
+//     restarts it when the code or any setting changed (deploy or `wrangler secret put`), and
 //     refreshes its inactivity timeout so it is never put to sleep;
 //   - a Durable Object alarm runs ensure() every 30 seconds; a Cron Trigger every 2 minutes
 //     re-arms the alarm in case it was ever lost.
@@ -29,28 +29,42 @@ interface Env {
 }
 
 export class HelpdeskBot extends DurableObject<Env> {
+  /** Settings the container gets, from Worker secrets and vars. */
+  private settings(): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const name of SETTINGS) {
+      const value = this.env[name];
+      if (typeof value === "string" && value !== "") env[name] = value;
+    }
+    return env;
+  }
+
+  /** Changes when the code (Worker version) or any setting changes. Only this hash is stored. */
+  private async fingerprint(env: Record<string, string>): Promise<string> {
+    const version = this.env.CF_VERSION_METADATA?.id ?? "unknown";
+    const bytes = new TextEncoder().encode(version + "\n" + JSON.stringify(env));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return version + ":" + Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   /** Start (or restart) the container if needed; returns what happened, for logs. */
   async ensure(): Promise<string> {
     const container = (this.ctx as any).container;
     if (!container) return "no container binding";
-    const version = this.env.CF_VERSION_METADATA?.id ?? "unknown";
-    const startedWith = await this.ctx.storage.get<string>("version");
+    const env = this.settings();
+    const current = await this.fingerprint(env);
+    const startedWith = await this.ctx.storage.get<string>("fingerprint");
     let action = "already running";
 
-    if (container.running && startedWith !== version) {
-      // New deploy: stop the container built from the old image so the new one takes over.
+    if (container.running && startedWith !== current) {
+      // New deploy or changed secret: replace the container so it runs the new code and settings.
       await container.destroy();
-      action = `restarted for version ${version}`;
+      action = `restarted for ${current.split(":")[0]} (code or settings changed)`;
     }
     if (!container.running) {
-      const env: Record<string, string> = {};
-      for (const name of SETTINGS) {
-        const value = this.env[name];
-        if (typeof value === "string" && value !== "") env[name] = value;
-      }
       if (!env.SLACK_BOT_TOKEN || !env.SLACK_APP_TOKEN) return "not started: Slack secrets missing";
       container.start({ image: container.images?.base, instance: "lite", enableInternet: true, env });
-      await this.ctx.storage.put("version", version);
+      await this.ctx.storage.put("fingerprint", current);
       if (action === "already running") action = "started";
       // Log the exit so a stop shows up in Workers logs; the next check restarts it.
       container.monitor().then(
@@ -72,8 +86,14 @@ export class HelpdeskBot extends DurableObject<Env> {
     }
   }
 
-  async status(): Promise<boolean> {
-    return Boolean((this.ctx as any).container?.running);
+  /** Health check: running state and versions only, never settings. */
+  async status(): Promise<{ running: boolean; version: string; current: boolean }> {
+    const started = (await this.ctx.storage.get<string>("fingerprint")) ?? "";
+    return {
+      running: Boolean((this.ctx as any).container?.running),
+      version: started.split(":")[0] || "none",
+      current: started === (await this.fingerprint(this.settings())),
+    };
   }
 }
 
@@ -90,7 +110,6 @@ export default {
   // Health check only: reveals no settings.
   async fetch(request: Request, env: Env): Promise<Response> {
     if (new URL(request.url).pathname !== "/status") return new Response("Not found", { status: 404 });
-    const running = await bot(env).status();
-    return Response.json({ running });
+    return Response.json(await bot(env).status());
   },
 };
