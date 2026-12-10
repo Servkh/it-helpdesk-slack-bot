@@ -13,7 +13,7 @@ import { DurableObject } from "cloudflare:workers";
 
 // Names the bot reads (see helpdesk/config.py). Only these are passed to the container.
 const SETTINGS = [
-  "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "ONCALL_CHANNEL", "AUTO_ANSWER", "ADMIN_USER_IDS",
+  "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_USER_TOKEN", "ONCALL_CHANNEL", "AUTO_ANSWER", "ADMIN_USER_IDS",
   "ANTHROPIC_API_KEY", "CLAUDE_MODEL", "CLAUDE_EFFORT",
   "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN", "CONFLUENCE_BASE_URL", "CONFLUENCE_SPACE_KEY",
   "JIRA_BASE_URL", "JIRA_PROJECT_KEY", "JIRA_ISSUE_TYPE",

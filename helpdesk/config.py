@@ -22,6 +22,9 @@ class Settings:
     # Slack
     slack_bot_token: str = field(default_factory=lambda: _env("SLACK_BOT_TOKEN"))
     slack_app_token: str = field(default_factory=lambda: _env("SLACK_APP_TOKEN"))
+    # Optional: a workspace admin's user token (scope chat:write), used only to delete messages
+    # that contain patient data. Without it the bot can only ask the sender to delete them.
+    slack_user_token: str = field(default_factory=lambda: _env("SLACK_USER_TOKEN"))
     oncall_channel: str = field(default_factory=lambda: _env("ONCALL_CHANNEL"))
     # Answer plain channel messages (no @mention) in channels the bot has been invited to.
     auto_answer: bool = field(default_factory=lambda: _env("AUTO_ANSWER", "on").lower() in {"on", "true", "1", "yes"})

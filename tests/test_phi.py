@@ -28,3 +28,10 @@ def test_flags_phi(text):
 ])
 def test_lets_normal_questions_through(text):
     assert not scan(text).found
+
+
+def test_redact_removes_every_identifier():
+    from helpdesk.phi import redact
+    out = redact("acct #00412345, DOB 05/20/1987, SSN 123-45-6789, patient John Smith")
+    for secret in ("00412345", "05/20/1987", "123-45-6789", "John Smith"):
+        assert secret not in out

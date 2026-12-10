@@ -128,6 +128,19 @@ def resolved_blocks(original_blocks: list[dict]) -> list[dict]:
     return kept + [_context("✅ Glad that worked! Marked as resolved.")]
 
 
+def phi_removed(kinds: str, redacted: str, s: Settings) -> tuple[str, list[dict]]:
+    """Private note after the bot deleted a message that contained patient information."""
+    text = (
+        f"🔒 *I removed your message because it looked like it included a {kinds}.* "
+        "Patient information can't be shared in Slack, and nothing was sent to the AI or stored.\n"
+        "Here it is without those details, so you can post it again:"
+    )
+    quoted = "\n".join("> " + line for line in redacted.splitlines()) or ">"
+    blocks = [_section(text), _section(quoted),
+              _context(f"Urgent? Call the Service Desk at {s.service_desk_phone}, option 1.")]
+    return "I removed your message because it contained patient information.", blocks
+
+
 def no_docs_ticket(ticket: Ticket, urgent: bool, s: Settings) -> tuple[str, list[dict]]:
     """Reply when the knowledge base has no guide and a ticket was opened automatically."""
     text = (f"I couldn't find a guide for this, so I've created a ticket for you: *<{ticket.url}|{ticket.key}>*.\n"

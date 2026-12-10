@@ -5,6 +5,7 @@ import logging
 import re
 
 from slack_bolt import App
+from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from . import phi, slack_ui
@@ -27,6 +28,19 @@ def _try(fn, *args, **kwargs):
 
 def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
     s = service.settings
+    # A workspace admin's token, used only to delete messages containing patient data (bots can't
+    # delete other people's messages). Optional: without it the bot just asks the sender to delete.
+    admin = WebClient(token=s.slack_user_token) if s.slack_user_token else None
+
+    def remove_phi_message(channel: str, ts: str) -> bool:
+        if not admin:
+            return False
+        try:
+            admin.chat_delete(channel=channel, ts=ts)
+            return True
+        except SlackApiError as e:
+            log.warning("Couldn't delete a message with patient data: %s", e.response.get("error"))
+            return False
 
     def display_name(client, user_id: str) -> str:
         info = _try(client.users_info, user=user_id)
@@ -64,7 +78,10 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
             reply = service.handle(text, user, auto=auto)
             if reply is None:
                 return
-            fallback, blocks = render(reply, client, user, channel, ts)
+            if reply.kind == "phi_blocked" and not in_dm and remove_phi_message(channel, ts):
+                fallback, blocks = slack_ui.phi_removed(reply.text, phi.redact(text), s)
+            else:
+                fallback, blocks = render(reply, client, user, channel, ts)
             if reply.ephemeral and not in_dm:
                 # PHI warning: only the sender sees it, so the rest of the channel isn't drawn to the message.
                 # Post it where the user is looking: in the channel for a top-level message (an ephemeral

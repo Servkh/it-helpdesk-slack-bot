@@ -14,7 +14,7 @@ Built for the reality of a hospital or clinic: users are doctors and nurses betw
 | *"New phone, Authenticator not working"* | Shows MFA re-registration steps and a **Security info** button. |
 | *"Epic says my session is already in use"* | Finds the matching Confluence sections and has Claude write 3–5 short steps, with a link to the source page. |
 | *"Labels print blank and the patient is waiting"* | Detects urgency and puts **🚨 Blocking patient care** first. That button opens an urgent Jira ticket and alerts the on-call channel. |
-| *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it.** Nothing is sent to the AI or stored. The user gets a private warning asking them to rephrase without patient details. |
+| *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it.** Nothing is sent to the AI or stored. With an admin token set (`SLACK_USER_TOKEN`), the bot **deletes the message** and privately sends the sender a redacted copy to repost; otherwise it privately asks them to delete it. |
 | *"What's the max dose of…"* | Declines: it's an IT bot, not a clinical tool. |
 | *"Outlook keeps crashing when I open attachments"* (not in the docs) | Doesn't guess. Opens a Jira ticket itself and replies: *"I couldn't find a guide for this, so I've created a ticket for you: ITS-123. The IT team will follow up directly in the ticket."* |
 

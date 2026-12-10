@@ -33,3 +33,10 @@ class PhiResult:
 def scan(text: str) -> PhiResult:
     kinds = tuple(name for name, pattern in PATTERNS.items() if pattern.search(text))
     return PhiResult(found=bool(kinds), kinds=kinds)
+
+
+def redact(text: str) -> str:
+    """The message with every identifier match replaced, so the sender can repost it safely."""
+    for pattern in PATTERNS.values():
+        text = pattern.sub("[removed]", text)
+    return text
