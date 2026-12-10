@@ -16,11 +16,11 @@ Built for the reality of a hospital or clinic: users are doctors and nurses betw
 | *"Labels print blank and the patient is waiting"* | Detects urgency and puts **🚨 Blocking patient care** first. That button opens an urgent Jira ticket and alerts the on-call channel. |
 | *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it.** Nothing is sent to the AI or stored. The user gets a private warning asking them to rephrase without patient details. |
 | *"What's the max dose of…"* | Declines: it's an IT bot, not a clinical tool. |
-| Something not in the docs | Says so plainly instead of guessing, and offers a ticket. |
+| *"Outlook keeps crashing when I open attachments"* (not in the docs) | Doesn't guess. Opens a Jira ticket itself and replies: *"I couldn't find a guide for this, so I've created a ticket for you: ITS-123. The IT team will follow up directly in the ticket."* |
 
 Every answer ends with **✅ That fixed it / 🎫 Still stuck, open a ticket / 🚨 Blocking patient care**. The ticket includes the question, what the bot already suggested, and a link back to the Slack thread, so the user never has to repeat themselves.
 
-**No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread only when the message clearly matches the knowledge base. It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
+**No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread when the message matches the knowledge base or describes an IT problem (which gets a ticket if the docs don't cover it). It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
 
 The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, top topics, urgent escalations, and PHI blocks.
 
