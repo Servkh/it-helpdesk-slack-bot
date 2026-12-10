@@ -1,0 +1,128 @@
+"""Slack event, command and button handlers (Bolt for Python)."""
+from __future__ import annotations
+
+import logging
+import re
+
+from slack_bolt import App
+from slack_sdk.errors import SlackApiError
+
+from . import slack_ui
+from .service import HelpdeskService
+
+log = logging.getLogger(__name__)
+
+THINKING_EMOJI = "hourglass_flowing_sand"
+MENTION = re.compile(r"<@[A-Z0-9]+>")
+
+
+def _try(fn, *args, **kwargs):
+    """Best-effort Slack call (reactions, permalinks): never let a cosmetic failure break a reply."""
+    try:
+        return fn(*args, **kwargs)
+    except SlackApiError as e:
+        log.debug("Slack call %s failed: %s", getattr(fn, "__name__", fn), e.response.get("error"))
+        return None
+
+
+def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
+    s = service.settings
+
+    def display_name(client, user_id: str) -> str:
+        info = _try(client.users_info, user=user_id)
+        if not info:
+            return user_id
+        profile = info["user"].get("profile", {})
+        return profile.get("real_name") or profile.get("display_name") or user_id
+
+    def answer_in_thread(event: dict, client, text: str, in_dm: bool) -> None:
+        channel, user, ts = event["channel"], event["user"], event["ts"]
+        thread_ts = event.get("thread_ts") or ts
+        _try(client.reactions_add, channel=channel, timestamp=ts, name=THINKING_EMOJI)
+        try:
+            reply = service.handle(text, user)
+            fallback, blocks = slack_ui.render_reply(reply, s)
+            if reply.ephemeral and not in_dm:
+                # PHI warning: only the sender sees it, so the rest of the channel isn't drawn to the message.
+                client.chat_postEphemeral(channel=channel, user=user, thread_ts=thread_ts, text=fallback, blocks=blocks)
+            else:
+                client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=fallback, blocks=blocks)
+        finally:
+            _try(client.reactions_remove, channel=channel, timestamp=ts, name=THINKING_EMOJI)
+
+    # ---- where questions come from -----------------------------------------------------
+    @app.event("app_mention")
+    def on_mention(event, client):
+        text = MENTION.sub("", event.get("text", "")).strip()
+        answer_in_thread(event, client, text or "hello", in_dm=False)
+
+    @app.event("message")
+    def on_direct_message(event, client):
+        if event.get("channel_type") != "im" or event.get("subtype") or event.get("bot_id"):
+            return
+        answer_in_thread(event, client, event.get("text", ""), in_dm=True)
+
+    @app.command("/ithelp")
+    def on_command(ack, command, respond):
+        ack()
+        text = command.get("text", "").strip()
+        reply = service.handle(text or "hello", command["user_id"])
+        fallback, blocks = slack_ui.render_reply(reply, s)
+        respond(response_type="ephemeral", text=fallback, blocks=blocks)
+
+    # ---- feedback buttons ---------------------------------------------------------------
+    def _original_blocks(body: dict) -> list[dict]:
+        return body.get("message", {}).get("blocks", [])
+
+    def _permalink(client, body: dict) -> str:
+        c = body.get("container", {})
+        res = _try(client.chat_getPermalink, channel=c.get("channel_id", ""), message_ts=c.get("message_ts", ""))
+        return res["permalink"] if res else ""
+
+    @app.action("helpful_yes")
+    def on_resolved(ack, body, respond):
+        ack()
+        service.mark_resolved(body["actions"][0]["value"])
+        respond(replace_original=True, text="Marked as resolved", blocks=slack_ui.resolved_blocks(_original_blocks(body)))
+
+    def _open_ticket(body, client, respond, urgent: bool):
+        iid = body["actions"][0]["value"]
+        user_id = body["user"]["id"]
+        permalink = _permalink(client, body)
+        try:
+            ticket = service.open_ticket(iid, display_name(client, user_id), urgent=urgent, slack_link=permalink)
+        except Exception:
+            log.exception("Ticket creation failed")
+            respond(replace_original=False, text=(
+                f"⚠️ I couldn't open a ticket automatically. Please call the Service Desk at *{s.service_desk_phone}*"
+                + (", option 1." if urgent else ".")))
+            return
+        if urgent and s.oncall_channel:
+            text, blocks = slack_ui.oncall_alert(user_id, ticket, permalink)
+            _try(client.chat_postMessage, channel=s.oncall_channel, text=text, blocks=blocks)
+        respond(replace_original=True, text="Ticket opened",
+                blocks=slack_ui.ticket_blocks(_original_blocks(body), ticket, urgent, s))
+
+    @app.action("helpful_no")
+    def on_not_resolved(ack, body, client, respond):
+        ack()
+        _open_ticket(body, client, respond, urgent=False)
+
+    @app.action("escalate_urgent")
+    def on_urgent(ack, body, client, respond):
+        ack()
+        _open_ticket(body, client, respond, urgent=True)
+
+    @app.action(re.compile(r"^open_"))
+    def on_link_button(ack):
+        ack()  # link buttons open a URL in the browser; Slack still expects an ack
+
+    # ---- App Home -----------------------------------------------------------------------
+    @app.event("app_home_opened")
+    def on_home(event, client):
+        if event.get("tab") != "home":
+            return
+        user = event["user"]
+        is_admin = not s.admin_user_ids or user in s.admin_user_ids
+        stats = service.analytics.summary() if is_admin else None
+        client.views_publish(user_id=user, view=slack_ui.home_view(s, stats, len(service.kb), kb_source()))

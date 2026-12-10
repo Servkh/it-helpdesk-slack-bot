@@ -1,0 +1,102 @@
+from helpdesk.jira import Ticket
+from helpdesk.llm import Answer
+from helpdesk.router import Intent
+from helpdesk.service import HelpdeskService
+from helpdesk.slack_ui import FEEDBACK_BLOCK_ID, render_reply, ticket_blocks
+
+
+class SpyAnswerer:
+    def __init__(self):
+        self.questions = []
+
+    def answer(self, question, passages):
+        self.questions.append(question)
+        return Answer(text="Do the thing.", confidence="high", sources=passages[:1])
+
+
+class FakeJira:
+    def __init__(self):
+        self.created = []
+
+    def create_ticket(self, **kw):
+        self.created.append(kw)
+        return Ticket(key="ITHELP-7", url="https://x.atlassian.net/browse/ITHELP-7")
+
+
+def make(kb, settings, analytics, jira=None):
+    spy = SpyAnswerer()
+    return HelpdeskService(settings, kb, spy, analytics, jira), spy
+
+
+def test_phi_never_reaches_the_model(kb, settings, analytics):
+    svc, spy = make(kb, settings, analytics)
+    reply = svc.handle("MRN 1234567 won't load", "U1")
+    assert reply.kind == "phi_blocked" and reply.ephemeral
+    assert spy.questions == []
+    assert analytics.summary()["phi_blocked"] == 1
+
+
+def test_password_is_answered_without_the_model(kb, settings, analytics):
+    svc, spy = make(kb, settings, analytics)
+    reply = svc.handle("I forgot my password", "U1")
+    assert reply.kind == "quick" and reply.intent is Intent.PASSWORD
+    assert spy.questions == []
+    _, blocks = render_reply(reply, settings)
+    urls = [e.get("url") for b in blocks if b["type"] == "actions" for e in b["elements"]]
+    assert settings.password_reset_url in urls
+
+
+def test_clinical_question_declined(kb, settings, analytics):
+    svc, spy = make(kb, settings, analytics)
+    assert svc.handle("max dose of acetaminophen", "U1").kind == "clinical"
+    assert spy.questions == []
+
+
+def test_question_goes_to_model_with_feedback_buttons(kb, settings, analytics):
+    svc, spy = make(kb, settings, analytics)
+    reply = svc.handle("label printer prints blank", "U1")
+    assert reply.kind == "answer" and spy.questions == ["label printer prints blank"]
+    _, blocks = render_reply(reply, settings)
+    fb = [b for b in blocks if b.get("block_id") == FEEDBACK_BLOCK_ID][0]
+    assert [e["action_id"] for e in fb["elements"]] == ["helpful_yes", "helpful_no", "escalate_urgent"]
+    assert all(e["value"] == reply.interaction_id for e in fb["elements"])
+
+
+def test_urgent_puts_escalation_first(kb, settings, analytics):
+    svc, _ = make(kb, settings, analytics)
+    reply = svc.handle("Epic won't open and the patient is waiting", "U1")
+    assert reply.urgent
+    _, blocks = render_reply(reply, settings)
+    fb = [b for b in blocks if b.get("block_id") == FEEDBACK_BLOCK_ID][0]
+    assert fb["elements"][0]["action_id"] == "escalate_urgent"
+
+
+def test_ticket_includes_question_and_marks_outcome(kb, settings, analytics):
+    jira = FakeJira()
+    svc, _ = make(kb, settings, analytics, jira)
+    reply = svc.handle("badge reader is dead at nurse station 3", "U1")
+    ticket = svc.open_ticket(reply.interaction_id, "Dr. Test", urgent=True, slack_link="https://slack/x")
+    assert ticket.key == "ITHELP-7"
+    sent = jira.created[0]
+    assert sent["question"] == "badge reader is dead at nurse station 3"
+    assert sent["urgent"] and sent["bot_answer"] == "Do the thing."
+    stats = analytics.summary()
+    assert stats["tickets"] == 1 and stats["deflection_pct"] == 0
+    blocks = ticket_blocks([{"type": "section"}, {"block_id": FEEDBACK_BLOCK_ID}], ticket, True, settings)
+    assert all(b.get("block_id") != FEEDBACK_BLOCK_ID for b in blocks)
+    assert "ITHELP-7" in blocks[-1]["text"]["text"]
+
+
+def test_resolved_counts_as_deflected(kb, settings, analytics):
+    svc, _ = make(kb, settings, analytics)
+    r = svc.handle("how do I connect from home", "U1")
+    svc.mark_resolved(r.interaction_id)
+    s = analytics.summary()
+    assert s["resolved"] == 1 and s["deflection_pct"] == 100
+    assert s["top_topics"][0][0].startswith("VPN")
+
+
+def test_ticket_without_jira_returns_none(kb, settings, analytics):
+    svc, _ = make(kb, settings, analytics, jira=None)
+    r = svc.handle("printer jammed", "U1")
+    assert svc.open_ticket(r.interaction_id, "x") is None

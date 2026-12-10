@@ -1,0 +1,108 @@
+# IT Helpdesk Slack Bot for Healthcare Teams
+
+A Slack bot that answers clinicians' IT questions from the IT team's Confluence knowledge base, using Claude, and opens a Jira ticket when it can't solve the problem.
+
+Built for the reality of a hospital or clinic: users are doctors and nurses between patients, often on a phone, who need a fix in seconds. They must never paste patient data into chat, and some IT problems stop patient care and need a human right away.
+
+> Sample project. "Northside Health" and every phone number, URL and article in `kb/` are fictional.
+
+## What it does
+
+| A user types… | The bot… |
+|---|---|
+| *"I forgot my password"* / *"account locked"* | Replies instantly with a **Reset password** button that links to the self-service portal. No AI call. It never asks for or accepts a password. |
+| *"New phone, Authenticator not working"* | Shows MFA re-registration steps and a **Security info** button. |
+| *"Epic says my session is already in use"* | Finds the matching Confluence sections and has Claude write 3–5 short steps, with a link to the source page. |
+| *"Labels print blank and the patient is waiting"* | Detects urgency and puts **🚨 Blocking patient care** first. That button opens an urgent Jira ticket and alerts the on-call channel. |
+| *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it.** Nothing is sent to the AI or stored. The user gets a private warning asking them to rephrase without patient details. |
+| *"What's the max dose of…"* | Declines: it's an IT bot, not a clinical tool. |
+| Something not in the docs | Says so plainly instead of guessing, and offers a ticket. |
+
+Every answer ends with **✅ That fixed it / 🎫 Still stuck, open a ticket / 🚨 Blocking patient care**. The ticket includes the question, what the bot already suggested, and a link back to the Slack thread, so the user never has to repeat themselves.
+
+The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, top topics, urgent escalations, and PHI blocks.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[Clinician in Slack<br/>DM · @mention · /ithelp] --> P{PHI check}
+    P -- looks like patient data --> W[Private warning<br/>nothing sent or stored]
+    P -- clean --> R{Router}
+    R -- password / MFA --> Q[Instant self-service buttons]
+    R -- clinical --> D[Polite decline]
+    R -- IT question --> S[BM25 search over<br/>Confluence sections]
+    S --> C[Claude: answer only from<br/>retrieved passages, cite them]
+    Q & C --> F{User feedback}
+    F -- ✅ --> OK[Resolved, counted as deflected]
+    F -- 🎫 --> J[Jira / JSM ticket]
+    F -- 🚨 --> JU[Urgent ticket + on-call alert]
+```
+
+| Piece | File | Notes |
+|---|---|---|
+| Slack app | `app.py`, `helpdesk/handlers.py` | Bolt for Python over **Socket Mode**: no public URL or inbound firewall rule needed |
+| Decision flow | `helpdesk/service.py` | Slack-independent, so it's fully unit-tested |
+| PHI guard | `helpdesk/phi.py` | MRN, DOB, SSN, patient names, patient-linked dates and phones |
+| Router | `helpdesk/router.py` | Password, MFA, clinical and urgent detection with rules (fast, free, predictable) |
+| Knowledge base | `helpdesk/knowledge.py`, `helpdesk/confluence.py` | Loads a Confluence space (REST v2) or local Markdown, splits pages by heading, ranks sections with BM25, refreshes hourly |
+| AI answers | `helpdesk/llm.py` | Claude with **structured output** (answer, confidence, cited passages, needs-human flag). Falls back to the best article if the API is down |
+| Tickets | `helpdesk/jira.py` | Jira Cloud REST v3. Works with Jira Software or Jira Service Management projects |
+| Metrics | `helpdesk/analytics.py` | SQLite. Stores outcome and topic only, **never question text**, and hashes user IDs |
+
+### Design decisions
+
+- **Retrieval first, AI second.** Claude only sees the passages the search found and is told to say "not in the docs" rather than guess. Wrong IT advice in a hospital costs time at the bedside.
+- **The top requests skip the AI.** Password and MFA questions are most of a helpdesk's volume. They get an instant, fixed answer with the right link, which is faster, cheaper and can't hallucinate.
+- **PHI is stopped at the door.** The check runs before routing, search, logging or any API call. In a channel, the warning is ephemeral, so only the sender sees it.
+- **Humans stay one tap away.** Every reply has the ticket and urgent buttons, and anything that sounds urgent puts escalation first.
+- **Fails safe.** If Claude or Confluence is unreachable, the bot still answers from the closest article or local docs. If Jira fails, it gives the Service Desk phone number.
+
+## Run it
+
+### 1. Install
+```bash
+python3.13 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+### 2. Try it in the terminal (no Slack needed)
+```bash
+python scripts/ask.py --no-ai "label printer prints blank"     # search only
+python scripts/ask.py "Epic says my session is already in use" # with Claude (needs ANTHROPIC_API_KEY)
+```
+
+### 3. Create the Slack app
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App → From a manifest**, pick your workspace, choose the **JSON** tab, and paste `manifest.json`.
+2. **Basic Information → App-Level Tokens**: create a token with `connections:write`, and put it in `SLACK_APP_TOKEN`.
+3. **Install App** to the workspace, then copy the Bot User OAuth Token into `SLACK_BOT_TOKEN`.
+4. Optional: create `#it-oncall`, invite the bot, and put the channel ID in `ONCALL_CHANNEL`.
+
+### 4. Claude
+Add `ANTHROPIC_API_KEY` from [console.anthropic.com](https://console.anthropic.com). The default model is `claude-opus-5-5` at low effort, which is fast enough for chat.
+
+### 5. Confluence and Jira (optional)
+Without these, the bot reads `kb/*.md` and shows the phone number instead of opening tickets.
+1. Create an API token at [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens), then fill in the `ATLASSIAN_*`, `CONFLUENCE_*` and `JIRA_*` settings.
+2. `python scripts/seed_confluence.py` publishes the sample articles to your Confluence space.
+3. Create a Jira project (key `ITHELP`, or whatever you set in `JIRA_PROJECT_KEY`).
+
+### 6. Start
+```bash
+python app.py
+```
+DM the bot, `@IT Helpdesk` it in a channel, or type `/ithelp I forgot my password`.
+
+## Tests
+```bash
+pytest -q
+```
+54 tests cover PHI detection, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, and the full flow. They use fakes, so they run offline in under a second.
+
+## Production next steps
+- Use AI under a HIPAA BAA (Claude through AWS Bedrock or the Anthropic API with a signed BAA) and keep the PHI guard as a second layer.
+- Swap BM25 for vector search once the wiki grows past a few hundred pages.
+- Use Jira Service Management request types and SLAs, and look up the reporter by email.
+- Add status checks ("Is Epic down?") from the monitoring tool.
+- Deploy as a container with secrets in a vault, plus SSO-restricted admin metrics.
