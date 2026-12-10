@@ -96,15 +96,20 @@ python app.py
 ```
 Invite the bot to a channel (`/invite @IT Helpdesk`) and just type the problem there, DM the bot, or type `/ithelp I forgot my password`.
 
-### 7. Keep it running (Railway)
+### 7. Keep it running (Cloudflare Containers)
 
-Socket Mode makes only outbound connections, so the bot runs on any host with no public URL or open ports. The repo has a `Dockerfile` and `railway.json` (single replica, restart always).
+Socket Mode makes only outbound connections, so the bot needs no public URL or open port. It runs on Cloudflare Containers from the same `Dockerfile`:
 
-1. railway.com → New Project → Deploy from GitHub repo → pick this repo.
-2. Service → Variables → Raw Editor → paste the contents of your `.env` → Deploy.
-3. Logs should show `IT helpdesk bot is running`. Stop any local copy so only one instance answers.
+- `wrangler.jsonc` builds the image and binds it to a Durable Object.
+- `cloudflare/worker.ts` keeps exactly one container running: a Cron Trigger every 2 minutes starts it if it isn't running (first deploy, crash, host restart) and refreshes its inactivity timeout. `GET /status` reports `{"running": true}` and nothing else.
+- Settings are Worker secrets, passed to the container as environment variables.
 
-Analytics live in SQLite at `/app/data`; attach a Railway volume there to keep them across redeploys.
+```bash
+npx wrangler deploy                 # needs Docker running locally to build the image
+npx wrangler secret bulk secrets.json   # {"SLACK_BOT_TOKEN": "...", ...} from your .env; never commit it
+```
+
+Stop any local copy afterwards so only one instance answers. Container disks are ephemeral, so the SQLite analytics reset when the container restarts; production would move them to D1 or Postgres.
 
 ## Tests
 ```bash

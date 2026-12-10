@@ -1,0 +1,19 @@
+{
+  // Hosts the bot's Docker image on Cloudflare Containers. See cloudflare/worker.ts.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "it-helpdesk-slack-bot",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["*/2 * * * *"] },
+  "containers": [
+    {
+      "class_name": "HelpdeskBot",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "HelpdeskBot" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HelpdeskBot"] }],
+  "vars": { "AUTO_ANSWER": "on" }
+}
