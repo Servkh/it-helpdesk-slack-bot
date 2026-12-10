@@ -3,9 +3,11 @@
 // The bot (Dockerfile at the repo root) uses Slack Socket Mode: it only makes outbound
 // connections and listens on no port, so nothing here proxies traffic to it. This Worker's
 // one job is to keep exactly one container running:
-//   - a Cron Trigger calls HelpdeskBot.ensure() every 2 minutes;
-//   - ensure() starts the container if it is not running (first deploy, crash, host restart)
-//     and refreshes its inactivity timeout so it is never put to sleep.
+//   - ensure() starts the container if it is not running (first deploy, crash, host restart),
+//     restarts it when a new Worker version was deployed (so code changes go live), and
+//     refreshes its inactivity timeout so it is never put to sleep;
+//   - a Durable Object alarm runs ensure() every 30 seconds; a Cron Trigger every 2 minutes
+//     re-arms the alarm in case it was ever lost.
 // Settings reach the container as environment variables from Worker secrets/vars.
 import { DurableObject } from "cloudflare:workers";
 
@@ -18,18 +20,28 @@ const SETTINGS = [
   "ORG_NAME", "PASSWORD_RESET_URL", "MFA_SETUP_URL", "IT_PORTAL_URL", "SERVICE_DESK_PHONE",
 ];
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000; // the longest inactivity timeout allowed
+const CHECK_EVERY_MS = 30_000;
 
 interface Env {
   BOT: DurableObjectNamespace<HelpdeskBot>;
+  CF_VERSION_METADATA: { id: string };
   [name: string]: unknown;
 }
 
 export class HelpdeskBot extends DurableObject<Env> {
-  /** Start the container if needed; returns what happened, for logs and /status. */
+  /** Start (or restart) the container if needed; returns what happened, for logs. */
   async ensure(): Promise<string> {
     const container = (this.ctx as any).container;
     if (!container) return "no container binding";
+    const version = this.env.CF_VERSION_METADATA?.id ?? "unknown";
+    const startedWith = await this.ctx.storage.get<string>("version");
     let action = "already running";
+
+    if (container.running && startedWith !== version) {
+      // New deploy: stop the container built from the old image so the new one takes over.
+      await container.destroy();
+      action = `restarted for version ${version}`;
+    }
     if (!container.running) {
       const env: Record<string, string> = {};
       for (const name of SETTINGS) {
@@ -38,15 +50,26 @@ export class HelpdeskBot extends DurableObject<Env> {
       }
       if (!env.SLACK_BOT_TOKEN || !env.SLACK_APP_TOKEN) return "not started: Slack secrets missing";
       container.start({ image: container.images?.base, instance: "lite", enableInternet: true, env });
-      action = "started";
-      // Log the exit so a crash shows up in Workers logs; the next cron run restarts it.
+      await this.ctx.storage.put("version", version);
+      if (action === "already running") action = "started";
+      // Log the exit so a stop shows up in Workers logs; the next check restarts it.
       container.monitor().then(
         () => console.log("container exited"),
         (err: unknown) => console.error("container stopped with error", err),
       );
     }
     await container.setInactivityTimeout(SIX_HOURS_MS);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
     return action;
+  }
+
+  async alarm(): Promise<void> {
+    try {
+      const result = await this.ensure();
+      if (result !== "already running") console.log(`helpdesk bot (alarm): ${result}`);
+    } finally {
+      await this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
+    }
   }
 
   async status(): Promise<boolean> {

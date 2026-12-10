@@ -143,3 +143,11 @@ def test_auto_mode_silent_when_model_finds_nothing(kb, settings, analytics):
     svc = HelpdeskService(settings, kb, NothingAnswerer(), analytics)
     assert svc.handle("great job on the audit team", "U1", auto=True) is None
     assert svc.handle("great job on the audit team", "U1").kind == "answer"  # direct asks still get a reply
+
+
+def test_auto_mode_replies_when_docs_miss_but_user_needs_help(kb, settings, analytics):
+    class GapAnswerer:
+        def answer(self, q, p):
+            return Answer(text="Our articles don't cover this; flagging for IT.", confidence="none", needs_human=True)
+    svc = HelpdeskService(settings, kb, GapAnswerer(), analytics)
+    assert svc.handle("Hi, I can't sign in to telehealth", "U1", auto=True).kind == "answer"

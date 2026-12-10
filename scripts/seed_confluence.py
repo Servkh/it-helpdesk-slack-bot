@@ -1,7 +1,9 @@
 """Publish the sample articles in kb/ to a Confluence space, so the bot reads them from Confluence.
 
     python scripts/seed_confluence.py            # uses CONFLUENCE_* settings from .env
-Creates the space if it does not exist and skips pages whose title already exists.
+    python scripts/seed_confluence.py --update   # also push edits to pages that already exist
+Creates the space if it does not exist. Pages whose title already exists are skipped, or with
+--update replaced by the local version as a new page version.
 """
 from __future__ import annotations
 
@@ -67,8 +69,22 @@ def main() -> None:
         print(f"Created space {key}")
 
     r = s.get(f"{base}/wiki/api/v2/spaces/{space_id}/pages", params={"limit": 250}); r.raise_for_status()
-    existing = {p["title"] for p in r.json()["results"]}
+    existing = {p["title"]: p["id"] for p in r.json()["results"]}
+    update = "--update" in sys.argv[1:]
     for a in load_local(settings.kb_dir):
+        if a.title in existing and update:
+            page_id = existing[a.title]
+            r = s.get(f"{base}/wiki/api/v2/pages/{page_id}", params={"body-format": "storage"}); r.raise_for_status()
+            page, body = r.json(), md_to_storage(a.body)
+            if page["body"]["storage"]["value"] == body:
+                print(f"  same   {a.title}"); continue
+            r = s.put(f"{base}/wiki/api/v2/pages/{page_id}", json={
+                "id": page_id, "status": "current", "title": a.title,
+                "body": {"representation": "storage", "value": body},
+                "version": {"number": page["version"]["number"] + 1, "message": "Synced from kb/"},
+            })
+            r.raise_for_status()
+            print(f"  updated {a.title}"); continue
         if a.title in existing:
             print(f"  skip   {a.title}"); continue
         r = s.post(f"{base}/wiki/api/v2/pages", json={

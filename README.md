@@ -101,12 +101,13 @@ Invite the bot to a channel (`/invite @IT Helpdesk`) and just type the problem t
 Socket Mode makes only outbound connections, so the bot needs no public URL or open port. It runs on Cloudflare Containers from the same `Dockerfile`:
 
 - `wrangler.jsonc` builds the image and binds it to a Durable Object.
-- `cloudflare/worker.ts` keeps exactly one container running: a Cron Trigger every 2 minutes starts it if it isn't running (first deploy, crash, host restart) and refreshes its inactivity timeout. `GET /status` reports `{"running": true}` and nothing else.
+- `cloudflare/worker.ts` keeps exactly one container running: a Durable Object alarm every 30 seconds starts it if it isn't running (first deploy, crash, host restart), restarts it when a new version is deployed, and refreshes its inactivity timeout. A 2-minute Cron Trigger re-arms the alarm. `GET /status` reports `{"running": true}` and nothing else.
 - Settings are Worker secrets, passed to the container as environment variables.
 
 ```bash
 npx wrangler deploy                 # needs Docker running locally to build the image
 npx wrangler secret bulk secrets.json   # {"SLACK_BOT_TOKEN": "...", ...} from your .env; never commit it
+python scripts/seed_confluence.py --update   # push edited kb/ articles to Confluence (bot reloads hourly)
 ```
 
 Stop any local copy afterwards so only one instance answers. Container disks are ephemeral, so the SQLite analytics reset when the container restarts; production would move them to D1 or Postgres.

@@ -113,7 +113,9 @@ class HelpdeskService:
             return None  # not an IT question we can help with; don't spend an AI call on it
         answer = self.answerer.answer(text, passages) if passages else Answer(
             text="I couldn't find this in the IT knowledge base.", confidence="none", model_used=False)
-        if auto and answer.confidence == "none":
+        # Unprompted channel message the docs don't cover: stay quiet if it's chatter, but if the
+        # model says someone needs IT help ("can't sign in to telehealth"), reply and offer a ticket.
+        if auto and answer.confidence == "none" and not answer.needs_human:
             return None
         topic = (answer.sources or passages or [None])[0]
         self.analytics.record(
