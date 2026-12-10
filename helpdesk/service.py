@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -18,6 +19,9 @@ from .jira import JiraClient, Ticket
 from .knowledge import KnowledgeBase, Passage
 from .llm import Answer, Answerer
 from .router import Intent, looks_like_it_problem, route
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -86,6 +90,7 @@ class HelpdeskService:
         scan = phi.scan(text)
         if scan.found:
             self.analytics.record(iid, user_id, "phi", phi_blocked=True, outcome="phi_blocked")
+            log.info("Blocked a message containing patient data (%s)", ", ".join(scan.kinds))
             return Reply(kind="phi_blocked", interaction_id=iid, ephemeral=True,
                          text=", ".join(scan.kinds))
 

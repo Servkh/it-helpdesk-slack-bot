@@ -7,7 +7,7 @@ import re
 from slack_bolt import App
 from slack_sdk.errors import SlackApiError
 
-from . import slack_ui
+from . import phi, slack_ui
 from .service import HelpdeskService
 
 log = logging.getLogger(__name__)
@@ -67,7 +67,10 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
             fallback, blocks = render(reply, client, user, channel, ts)
             if reply.ephemeral and not in_dm:
                 # PHI warning: only the sender sees it, so the rest of the channel isn't drawn to the message.
-                client.chat_postEphemeral(channel=channel, user=user, thread_ts=thread_ts, text=fallback, blocks=blocks)
+                # Post it where the user is looking: in the channel for a top-level message (an ephemeral
+                # message in the empty thread under it would never be seen), or in the thread they're in.
+                client.chat_postEphemeral(channel=channel, user=user, thread_ts=event.get("thread_ts"),
+                                          text=fallback, blocks=blocks)
             else:
                 client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=fallback, blocks=blocks)
         finally:
@@ -93,7 +96,11 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         if f"<@{context.get('bot_user_id')}>" in text:
             return  # @mentions are handled by on_mention
         if event.get("thread_ts") and event.get("thread_ts") != event.get("ts"):
-            return  # replies inside a thread are people talking to each other
+            # Replies inside a thread are people talking to each other, so the bot doesn't answer them,
+            # but patient data posted there still gets the private warning.
+            if phi.scan(text).found:
+                answer_in_thread(event, client, text, in_dm=False, auto=True)
+            return
         answer_in_thread(event, client, text, in_dm=False, auto=True)
 
     @app.command("/ithelp")
