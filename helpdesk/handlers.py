@@ -3,17 +3,24 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 
 from slack_bolt import App
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from . import phi, slack_ui
+from .router import looks_resolved
 from .service import HelpdeskService
 
 log = logging.getLogger(__name__)
 
 THINKING_EMOJI = "hourglass_flowing_sand"
+# Reactions on the user's original question, so anyone scanning the channel sees how it ended.
+RESOLVED_EMOJI = "white_check_mark"
+TICKET_EMOJI = "ticket"
+URGENT_EMOJI = "rotating_light"
 MENTION = re.compile(r"<@[A-Z0-9]+>")
 
 
@@ -26,11 +33,40 @@ def _try(fn, *args, **kwargs):
         return None
 
 
+class _Threads:
+    """Which question each bot thread belongs to (in memory, 24 h), so a "that worked" reply in the
+    thread can mark the right question resolved."""
+    TTL = 24 * 3600
+
+    def __init__(self):
+        self._items: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def put(self, channel: str, thread_ts: str, **item) -> None:
+        now = time.time()
+        with self._lock:
+            self._items = {k: v for k, v in self._items.items() if now - v["t"] < self.TTL}
+            self._items[f"{channel}:{thread_ts}"] = {**item, "t": now}
+
+    def pop(self, channel: str, thread_ts: str) -> dict | None:
+        with self._lock:
+            return self._items.pop(f"{channel}:{thread_ts}", None)
+
+    def get(self, channel: str, thread_ts: str) -> dict | None:
+        with self._lock:
+            return self._items.get(f"{channel}:{thread_ts}")
+
+
 def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
     s = service.settings
     # A workspace admin's token, used only to delete messages containing patient data (bots can't
     # delete other people's messages). Optional: without it the bot just asks the sender to delete.
     admin = WebClient(token=s.slack_user_token) if s.slack_user_token else None
+    threads = _Threads()
+
+    def react(client, channel: str, ts: str | None, name: str) -> None:
+        if channel and ts:
+            _try(client.reactions_add, channel=channel, timestamp=ts, name=name)
 
     def remove_phi_message(channel: str, ts: str) -> bool:
         if not admin:
@@ -65,6 +101,7 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
                 if reply.urgent and s.oncall_channel:
                     text, blocks = slack_ui.oncall_alert(user_id, ticket, permalink)
                     _try(client.chat_postMessage, channel=s.oncall_channel, text=text, blocks=blocks)
+                react(client, channel, ts, URGENT_EMOJI if reply.urgent else TICKET_EMOJI)
                 return slack_ui.no_docs_ticket(ticket, reply.urgent, s)
             reply.kind = "answer"
         return slack_ui.render_reply(reply, s)
@@ -89,11 +126,29 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
                 client.chat_postEphemeral(channel=channel, user=user, thread_ts=event.get("thread_ts"),
                                           text=fallback, blocks=blocks)
             else:
-                client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=fallback, blocks=blocks)
+                posted = client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=fallback, blocks=blocks)
+                if reply.kind in ("answer", "quick", "no_docs"):
+                    threads.put(channel, thread_ts, iid=reply.interaction_id, user=user,
+                                bot_ts=(posted or {}).get("ts"), blocks=blocks,
+                                has_buttons=reply.kind != "no_docs")
         finally:
             _try(client.reactions_remove, channel=channel, timestamp=ts, name=THINKING_EMOJI)
 
     # ---- where questions come from -----------------------------------------------------
+    def resolve_from_reply(event: dict, client) -> bool:
+        """The asker replied "that worked" in the bot's thread: mark it resolved. True if handled."""
+        channel, thread_ts = event["channel"], event.get("thread_ts")
+        item = threads.get(channel, thread_ts) if thread_ts else None
+        if not item or item["user"] != event.get("user") or not looks_resolved(event.get("text", "")):
+            return False
+        threads.pop(channel, thread_ts)
+        service.mark_resolved(item["iid"])
+        react(client, channel, thread_ts, RESOLVED_EMOJI)
+        if item["has_buttons"] and item.get("bot_ts"):
+            _try(client.chat_update, channel=channel, ts=item["bot_ts"], text="Marked as resolved",
+                 blocks=slack_ui.resolved_blocks(item["blocks"]))
+        return True
+
     @app.event("app_mention")
     def on_mention(event, client):
         text = MENTION.sub("", event.get("text", "")).strip()
@@ -104,6 +159,9 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         if event.get("subtype") or event.get("bot_id"):
             return  # edits, joins, bot posts
         text = event.get("text", "")
+        in_thread = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
+        if in_thread and not phi.scan(text).found and resolve_from_reply(event, client):
+            return
         if event.get("channel_type") == "im":
             answer_in_thread(event, client, text, in_dm=True)
             return
@@ -137,10 +195,17 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         res = _try(client.chat_getPermalink, channel=c.get("channel_id", ""), message_ts=c.get("message_ts", ""))
         return res["permalink"] if res else ""
 
+    def _question(body: dict) -> tuple[str, str | None]:
+        """Channel and timestamp of the user's original question (the bot replies in its thread)."""
+        return body.get("container", {}).get("channel_id", ""), body.get("message", {}).get("thread_ts")
+
     @app.action("helpful_yes")
-    def on_resolved(ack, body, respond):
+    def on_resolved(ack, body, client, respond):
         ack()
         service.mark_resolved(body["actions"][0]["value"])
+        channel, question_ts = _question(body)
+        threads.pop(channel, question_ts or "")
+        react(client, channel, question_ts, RESOLVED_EMOJI)
         respond(replace_original=True, text="Marked as resolved", blocks=slack_ui.resolved_blocks(_original_blocks(body)))
 
     def _open_ticket(body, client, respond, urgent: bool):
@@ -158,6 +223,8 @@ def register(app: App, service: HelpdeskService, kb_source: callable) -> None:
         if urgent and s.oncall_channel:
             text, blocks = slack_ui.oncall_alert(user_id, ticket, permalink)
             _try(client.chat_postMessage, channel=s.oncall_channel, text=text, blocks=blocks)
+        channel, question_ts = _question(body)
+        react(client, channel, question_ts, URGENT_EMOJI if urgent else TICKET_EMOJI)
         respond(replace_original=True, text="Ticket opened",
                 blocks=slack_ui.ticket_blocks(_original_blocks(body), ticket, urgent, s))
 

@@ -71,3 +71,18 @@ def route(text: str) -> Route:
     if _PASSWORD.search(text):
         return Route(Intent.PASSWORD, urgent)
     return Route(Intent.QUESTION, urgent)
+
+
+# A reply in the bot's thread saying the answer worked ("that fixed it, thanks", "all good now").
+_RESOLVED = re.compile(
+    r"\b(work(?:ed|s|ing) now|(?:that|it|this) (?:worked|works|helped|fixed it|did it|did the trick)|fixed|"
+    r"resolved|solved|sorted|all good|all set|good now|perfect|(?:that'?s|it'?s|that\u2019s|it\u2019s) good|"
+    r"thanks?(?: you)?(?: so much)?[!. ]*$|thx|ty)\b",
+    re.I,
+)
+_STILL_BROKEN = re.compile(
+    r"\b(not|n'?t|n\u2019t|still|no luck|didn'?t|doesn'?t|isn'?t|same (?:issue|problem|error)|again|but)\b", re.I)
+
+
+def looks_resolved(text: str) -> bool:
+    return bool(_RESOLVED.search(text)) and not _STILL_BROKEN.search(text)

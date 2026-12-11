@@ -21,13 +21,17 @@ class FakeApp:
 
 class FakeClient:
     def __init__(self):
-        self.ephemeral, self.posted = [], []
+        self.ephemeral, self.posted, self.reactions, self.updated = [], [], [], []
 
     def users_info(self, user): return {"user": {"profile": {"real_name": "Dr. Test"}}}
     def chat_getPermalink(self, channel, message_ts): return {"permalink": "https://slack/x"}
-    def reactions_add(self, **k): pass
+    def reactions_add(self, **k): self.reactions.append((k["timestamp"], k["name"]))
     def reactions_remove(self, **k): pass
-    def chat_postMessage(self, **k): self.posted.append(k)
+    def chat_update(self, **k): self.updated.append(k)
+
+    def chat_postMessage(self, **k):
+        self.posted.append(k)
+        return {"ts": "9.9"}
     def chat_postEphemeral(self, **k): self.ephemeral.append(k)
 
 
@@ -101,3 +105,74 @@ def test_if_delete_fails_the_sender_is_asked_to_delete_it(kb, settings, analytic
     client = FakeClient()
     admin_on_message(kb, settings, analytics, monkeypatch, fail=True)({"channel": "C1", "user": "U1", "ts": "1.1", "text": PHI}, client, {"bot_user_id": "UB"})
     assert "Delete the message" in client.ephemeral[0]["blocks"][0]["text"]["text"]
+
+
+
+class Helpful:
+    def answer(self, q, p):
+        return Answer(text="Restart the printer.", confidence="high", sources=p[:1])
+
+
+def make_app(kb, settings, analytics, answerer, jira=None):
+    app = FakeApp()
+    svc = HelpdeskService(settings, kb, answerer, analytics, jira)
+    handlers.register(app, svc, kb_source=lambda: "test")
+    return app
+
+
+def ask(app, client, text="The label printer on 3 West prints blank labels"):
+    app.fns[("event", "message")]({"channel": "C1", "user": "U1", "ts": "1.1", "text": text}, client, {"bot_user_id": "UB"})
+
+
+def button(app, action, client, iid, question_ts="1.1"):
+    body = {"actions": [{"value": iid}], "user": {"id": "U1"},
+            "container": {"channel_id": "C1", "message_ts": "9.9"},
+            "message": {"thread_ts": question_ts, "blocks": []}}
+    app.fns[("action", action)](ack=lambda: None, body=body, client=client, respond=lambda **k: None)
+
+
+def test_that_fixed_it_button_adds_a_check_mark(kb, settings, analytics):
+    app, client = make_app(kb, settings, analytics, Helpful()), FakeClient()
+    button(app, "helpful_yes", client, "abc")
+    assert ("1.1", "white_check_mark") in client.reactions
+
+
+def test_ticket_buttons_add_ticket_or_urgent_reactions(kb, settings, analytics):
+    from tests.test_service import FakeJira
+    app, client = make_app(kb, settings, analytics, Helpful(), FakeJira()), FakeClient()
+    button(app, "helpful_no", client, "a1")
+    button(app, "escalate_urgent", client, "a2")
+    assert ("1.1", "ticket") in client.reactions and ("1.1", "rotating_light") in client.reactions
+
+
+def test_automatic_ticket_adds_ticket_reaction(kb, settings, analytics):
+    from tests.test_service import FakeJira, GapAnswer
+    app, client = make_app(kb, settings, analytics, GapAnswer(), FakeJira()), FakeClient()
+    ask(app, client, "Outlook keeps crashing when I open attachments")
+    assert ("1.1", "ticket") in client.reactions
+
+
+def test_thats_good_reply_in_thread_resolves_the_question(kb, settings, analytics):
+    app, client = make_app(kb, settings, analytics, Helpful()), FakeClient()
+    ask(app, client)
+    reply = {"channel": "C1", "user": "U1", "ts": "2.2", "thread_ts": "1.1", "text": "that worked, thanks!"}
+    app.fns[("event", "message")](reply, client, {"bot_user_id": "UB"})
+    assert ("1.1", "white_check_mark") in client.reactions
+    assert client.updated and client.updated[0]["ts"] == "9.9"  # the answer's buttons become "resolved"
+
+
+def test_still_broken_or_someone_else_does_not_resolve(kb, settings, analytics):
+    app, client = make_app(kb, settings, analytics, Helpful()), FakeClient()
+    ask(app, client)
+    for user, text in [("U1", "thanks but it's still not working"), ("U2", "that worked for me too")]:
+        app.fns[("event", "message")]({"channel": "C1", "user": user, "ts": "2.2", "thread_ts": "1.1", "text": text},
+                                       client, {"bot_user_id": "UB"})
+    assert ("1.1", "white_check_mark") not in client.reactions
+
+
+def test_resolved_phrases():
+    from helpdesk.router import looks_resolved
+    for t in ["that worked, thanks!", "It works now", "all good now", "perfect", "thanks", "thank you so much", "that's good", "fixed it", "resolved"]:
+        assert looks_resolved(t), t
+    for t in ["still not working", "didn't work", "thanks but same error", "it worked yesterday but not today", "printer is offline"]:
+        assert not looks_resolved(t), t
