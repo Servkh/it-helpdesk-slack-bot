@@ -1,6 +1,6 @@
 ---
 title: Patient information in Slack and chat tools
-category: policy
+category: security
 ---
 Never post protected health information (PHI) in Slack, including to the IT helpdesk bot: no patient names, dates of birth, medical record numbers (MRN), photos of screens with patient data, or diagnoses tied to a person.
 

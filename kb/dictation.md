@@ -1,6 +1,6 @@
 ---
 title: Dictation (Dragon Medical) and microphones
-category: software
+category: clinical
 ---
 ## Microphone not picking up
 1. Check the mic is plugged directly into the computer, not a monitor or keyboard hub.

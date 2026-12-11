@@ -32,6 +32,27 @@ Only the person who asked can resolve by reply, and replies like "thanks but it'
 
 **No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread when the message matches the knowledge base or describes an IT problem (which gets a ticket if the docs don't cover it). It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
 
+## The knowledge base
+
+`kb/` holds 61 sample articles in 12 categories, published to Confluence as one page per category with its articles underneath, each labelled with its category:
+
+| Category | Covers |
+|---|---|
+| Hiring and new positions | IT setup requests for new hires, standard equipment by role, contractors and students, new physicians (Epic provider setup, EPCS), interviews |
+| Onboarding new staff | First-day sign-in, first-week checklist, Epic training, badge enrollment, phone apps, Slack and Teams, remote staff |
+| Offboarding, leave and role changes | Manager checklist for departures, returning equipment, keeping a leaver's email and files, leave of absence, transfers, name changes |
+| Accounts, passwords and access | Password reset and rules, MFA, badge tap-in, shared drive access, disabled accounts |
+| Clinical applications | Epic sign-in, downtime and printing, PACS images, EPCS, dictation, telehealth |
+| Computers, printers and devices | Slow computers, workstations on wheels, barcode scanners, docks and monitors, printers, scanning |
+| Network, Wi-Fi and remote access | Staff and guest Wi-Fi, no network, VPN and Citrix |
+| Email, calendar and Teams | Outlook problems, shared mailboxes and calendars, distribution lists, Teams meetings |
+| Phones, Vocera and Secure Chat | Vocera badges, desk phones and voicemail, Epic Secure Chat |
+| Security and privacy | Patient information in chat, phishing, lost devices, secure email, USB drives |
+| How-to guides | Installing software, mapping drives, out-of-office, clearing the browser cache, screenshots |
+| Getting IT help | Contacts and hours, opening a ticket, the IT status page |
+
+The bot reads every article page in the space; it skips the space home page and the category pages, which only list their articles. Each article's `category:` line decides where it's filed.
+
 The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, confirmed fixes, top topics, urgent escalations, and PHI blocks.
 
 **About "solved without a ticket":** it's an estimate of ticket deflection, not proof that problems were fixed. It counts every answered question that didn't become a ticket, which includes people who gave up, called the Service Desk, or never replied. The "Confirmed fixed" count (✅ button or a "that worked" reply) is the lower bound; the real resolution rate is somewhere between the two.
@@ -102,7 +123,7 @@ Add `ANTHROPIC_API_KEY` from [console.anthropic.com](https://console.anthropic.c
 ### 5. Confluence and Jira (optional)
 Without these, the bot reads `kb/*.md` and shows the phone number instead of opening tickets.
 1. Create an API token at [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens), then fill in the `ATLASSIAN_*`, `CONFLUENCE_*` and `JIRA_*` settings.
-2. `python scripts/seed_confluence.py` publishes the sample articles to your Confluence space.
+2. `python scripts/seed_confluence.py` publishes the sample articles to your Confluence space, creates the category pages, files and labels each article, and turns the space home page into a category index.
 3. Create a Jira project (Jira Software or Service Management) and set its key in `JIRA_PROJECT_KEY` (the sample uses `ITS`).
 
 ### 6. Start
@@ -131,7 +152,7 @@ Stop any local copy afterwards so only one instance answers. Container disks are
 ```bash
 pytest -q
 ```
-84 tests cover PHI detection and redaction, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, automatic tickets for questions the docs don't cover, and staying quiet on channel chatter. `tests/test_handlers.py` drives the real Slack handlers with a fake Slack client: where the PHI warning appears, message deletion with a redacted copy, status reactions, and which thread replies count as "resolved". Everything uses fakes, so the suite runs offline in about a second.
+95 tests cover PHI detection and redaction, routing, search quality on real questions across every category, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, automatic tickets for questions the docs don't cover, and staying quiet on channel chatter. `tests/test_handlers.py` drives the real Slack handlers with a fake Slack client: where the PHI warning appears, message deletion with a redacted copy, status reactions, and which thread replies count as "resolved". Everything uses fakes, so the suite runs offline in about a second.
 
 ## Production next steps
 - Use AI under a HIPAA BAA (Claude through AWS Bedrock or the Anthropic API with a signed BAA) and keep the PHI guard as a second layer.

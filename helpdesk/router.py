@@ -41,13 +41,24 @@ _IT_WORDS = re.compile(r"\b(epic|order set|print|login|access|template|smartphra
 _PROBLEM = re.compile(
     r"\b(can'?t|can\u2019t|cannot|won'?t|won\u2019t|isn'?t|isn\u2019t|doesn'?t|doesn\u2019t|not (?:working|loading|opening|connecting|printing|syncing)"
     r"|error|crash\w*|broken|offline|frozen|freez\w*|stuck|keeps|dropping|slow|fail\w*|install\w*|access|log ?in|sign ?in|reset|unlock"
-    r"|outlook|email|wi-?fi|network|vpn|laptop|computer|monitor|phone|scanner|fax|teams|zoom|software|license)\b",
+    r"|[sh]:? drive|shared drive|network drive|jam(?:med|s)?|(?:is|are|went|goes|going) down|outage|password|locked out|mfa|authenticator|badge|vocera|citrix|epic"
+    r"|printers?|scanners?|outlook|email|wi-?fi|network|vpn|laptop|computer|monitor|phone|fax|teams|zoom|software|license)\b",
     re.I,
 )
 
 
+# Staff starting, leaving or changing roles: IT requests even without "problem" wording.
+_STAFF_CHANGE = re.compile(
+    r"\b(last day|leaving|resign\w*|terminat\w*|offboard\w*|onboard\w*|leave of absence|out of office"
+    r"|new (?:hire|employee|staff|nurse|doctor|physician|provider|resident|student|contractor)s?)\b",
+    re.I,
+)
+# "IT" in capitals is the department, not the pronoun ("what does IT need from me?").
+_MENTIONS_IT = re.compile(r"\bIT\b")
+
+
 def looks_like_it_problem(text: str) -> bool:
-    return bool(_PROBLEM.search(text))
+    return bool(_PROBLEM.search(text) or _STAFF_CHANGE.search(text) or _MENTIONS_IT.search(text))
 
 
 _GREETING = re.compile(r"^\s*(hi|hello|hey|help|good (?:morning|afternoon|evening))[!. ]*$", re.I)

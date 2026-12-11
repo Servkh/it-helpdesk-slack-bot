@@ -1,6 +1,6 @@
 ---
 title: Who to contact in IT (hours and on-call)
-category: contacts
+category: support
 ---
 ## Service Desk
 - Phone: 555-0100, 24/7

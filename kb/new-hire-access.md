@@ -1,6 +1,6 @@
 ---
 title: New hire or role change access
-category: access
+category: onboarding
 ---
 ## New clinician starting
 The hiring manager submits the New Hire form at https://itportal.example.org > Access > New hire at least 5 business days before the start date. This creates the network account, email, Epic training enrollment and badge request.

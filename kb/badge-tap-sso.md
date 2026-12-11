@@ -1,6 +1,6 @@
 ---
 title: Badge tap-in (single sign-on) not working
-category: hardware
+category: accounts
 ---
 Workstations in clinical areas use badge tap (Imprivata) to sign you in without typing your password.
 

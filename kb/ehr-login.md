@@ -1,6 +1,6 @@
 ---
 title: Can't log in to Epic (EHR)
-category: ehr
+category: clinical
 ---
 ## Quick fixes (try in order)
 1. Confirm your network password works: sign in to https://webmail.example.org. If it fails, see "Reset a forgotten password".

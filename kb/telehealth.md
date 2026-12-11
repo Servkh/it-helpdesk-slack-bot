@@ -1,6 +1,6 @@
 ---
 title: Telehealth video visits
-category: software
+category: clinical
 ---
 ## Starting a video visit
 1. Open the patient's appointment in Epic and click "Start video visit".

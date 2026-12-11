@@ -78,14 +78,18 @@ class ConfluenceClient:
         resp.raise_for_status()
         return resp.json()
 
-    def space_id(self, space_key: str) -> str:
+    def space(self, space_key: str) -> dict:
         data = self._get("/wiki/api/v2/spaces", keys=space_key)
         if not data.get("results"):
             raise LookupError(f"Confluence space '{space_key}' not found or not visible to this token")
-        return data["results"][0]["id"]
+        return data["results"][0]
+
+    def space_id(self, space_key: str) -> str:
+        return self.space(space_key)["id"]
 
     def load_space(self, space_key: str) -> list[Article]:
-        sid = self.space_id(space_key)
+        space = self.space(space_key)
+        sid, homepage = space["id"], str(space.get("homepageId") or "")
         articles: list[Article] = []
         next_url: str | None = f"/wiki/api/v2/spaces/{sid}/pages"
         params: dict[str, object] = {"body-format": "storage", "limit": 100, "status": "current"}
@@ -93,6 +97,8 @@ class ConfluenceClient:
             data = self._get(next_url, **params)
             params = {}  # the 'next' link already carries the cursor and filters
             for page in data.get("results", []):
+                if str(page["id"]) == homepage:
+                    continue  # the space home page is navigation, not an article
                 body = storage_to_text(page.get("body", {}).get("storage", {}).get("value", ""))
                 if not body:
                     continue  # skip empty parent/overview pages

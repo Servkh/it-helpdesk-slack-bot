@@ -1,6 +1,6 @@
 ---
 title: New phone or MFA (Authenticator) not working
-category: account
+category: accounts
 ---
 ## Before you trade in your old phone
 1. On a computer, open https://mysignins.example.org/security-info

@@ -13,6 +13,14 @@ from helpdesk.knowledge import Article, KnowledgeBase, split_sections
     ("new resident starting monday needs access", "access"),
     ("who do I call after hours", "contact"),
     ("patient can't join the video visit", "Telehealth"),
+    ("employee leaving friday what do I do", "leaving"),
+    ("we have a new hire starting next week, what does IT need?", "new hire"),
+    ("how do I set my out of office", "out-of-office"),
+    ("guest wifi for patient family", "Wi-Fi"),
+    ("can't see xray images in epic", "images"),
+    ("vocera badge won't log in", "Vocera"),
+    ("how do I install acrobat", "software"),
+    ("got a suspicious email, is it phishing", "phishing"),
 ])
 def test_top_result_is_the_right_article(kb, question, expected_title_word):
     top = kb.search(question, k=1)
@@ -32,9 +40,15 @@ def test_sections_split_on_headings():
 
 
 def test_loads_all_sample_articles(kb):
-    assert len(kb) == 11
+    assert len(kb) == 61
     assert all(a.title and a.body for a in kb.articles)
 
 
 def test_empty_kb_is_safe():
     assert KnowledgeBase([]).search("password") == []
+
+
+def test_every_article_has_a_known_category(kb):
+    known = {"hiring", "onboarding", "offboarding", "accounts", "clinical", "devices", "network",
+             "email", "phones", "security", "howto", "support"}
+    assert {a.category for a in kb.articles} <= known

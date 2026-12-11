@@ -79,7 +79,8 @@ class HelpdeskService:
     # In channels the bot answers without being @mentioned, so it must stay quiet unless it has
     # something useful: a real question that clearly matches the knowledge base.
     AUTO_MIN_WORDS = 3
-    AUTO_MIN_SCORE = 4.0
+    # BM25 scores grow with the size of the knowledge base; 9.0 is tuned on the 61-article sample KB.
+    AUTO_MIN_SCORE = 9.0
 
     def handle(self, text: str, user_id: str, auto: bool = False) -> Reply | None:
         """Answer a message. With auto=True (unprompted channel message) returns None when the

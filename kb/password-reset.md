@@ -1,6 +1,6 @@
 ---
 title: Reset a forgotten password or unlock your account
-category: account
+category: accounts
 ---
 Applies to your Northside Health network account (the one you use for email, Epic and Wi-Fi).
 

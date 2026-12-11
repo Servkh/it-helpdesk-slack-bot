@@ -89,7 +89,7 @@ def test_ticket_includes_question_and_marks_outcome(kb, settings, analytics):
 
 def test_resolved_counts_as_deflected(kb, settings, analytics):
     svc, _ = make(kb, settings, analytics)
-    r = svc.handle("how do I connect from home", "U1")
+    r = svc.handle("citrix won't open from home", "U1")
     svc.mark_resolved(r.interaction_id)
     s = analytics.summary()
     assert s["resolved"] == 1 and s["deflection_pct"] == 100

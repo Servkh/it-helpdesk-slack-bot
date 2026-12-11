@@ -32,3 +32,14 @@ def test_problem_wording_detected_without_matching_docs():
         assert looks_like_it_problem(t), t
     for t in ["happy birthday Maria!!", "anyone know if the parking garage is open late tonight?"]:
         assert not looks_like_it_problem(t), t
+
+
+def test_staff_changes_and_it_department_count_as_it_requests():
+    from helpdesk.router import looks_like_it_problem
+    for t in ["Sarah's last day is Friday, what do I need to do?", "new nurse starting Monday",
+              "what does IT need for a transfer?", "she's going on leave of absence next week",
+              "how do I get the S drive back", "lost the shared drive"]:
+        assert looks_like_it_problem(t), t
+    for t in ["the new manager starts monday, say hi", "is it raining?", "lunch is here", "it was a long shift",
+              "long drive home tonight"]:
+        assert not looks_like_it_problem(t), t

@@ -1,6 +1,6 @@
 ---
 title: Printers, label and wristband printers
-category: hardware
+category: devices
 ---
 ## Find the right printer
 Printer names start with the building and room, e.g. NH2-ER-LBL01 is the label printer in the Building 2 emergency department. In Epic, check the printer set in your workstation's "Printer mapping".

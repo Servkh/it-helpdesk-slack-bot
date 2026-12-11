@@ -15,7 +15,9 @@ from pathlib import Path
 STOPWORDS = frozenset(
     """a an and are as at be but by can do does for from how i if in into is it its me my
     no not of on or our so that the their then there these this to was we what when where
-    which who why will with you your i'm im cant can't dont don't won't get got have has""".split()
+    which who why will with you your i'm im cant can't dont don't won't get got have has
+    hi hello hey thanks thank thx everyone anyone someone guys all just please know lol today
+    tomorrow tonight yesterday here very really much""".split()
 )
 
 # Words clinicians use that don't appear in the docs' wording.
@@ -47,11 +49,37 @@ SYNONYMS = {
     "access": ["access", "request"],
     "permission": ["access", "request"],
     "oncall": ["call", "after", "hours"],
+    "internet": ["network", "wifi"],
+    "hire": ["new", "hire"],
+    "hiring": ["new", "hire"],
+    "onboard": ["new", "first", "day"],
+    "onboarding": ["new", "first", "day"],
+    "starting": ["new", "hire", "start"],
+    "leaving": ["separation", "last", "day"],
+    "quit": ["separation", "last", "day"],
+    "resign": ["separation", "last", "day"],
+    "resigned": ["separation", "last", "day"],
+    "terminated": ["separation", "termination"],
+    "fired": ["separation", "termination"],
+    "offboarding": ["separation", "last", "day"],
+    "ooo": ["automatic", "replies", "office"],
+    "vacation": ["automatic", "replies", "leave"],
+    "spam": ["phishing", "suspicious"],
+    "weird": ["phishing", "suspicious"],
+    "strange": ["phishing", "suspicious"],
+    "sketchy": ["phishing", "suspicious"],
+    "fake": ["phishing", "suspicious"],
+    "suspicious": ["phishing", "suspicious"],
+    "scam": ["phishing", "suspicious"],
+    "xray": ["images", "pacs"],
+    "imaging": ["images", "pacs"],
+    "stolen": ["lost", "stolen"],
+    "install": ["install", "software"],
 }
 
 
 def tokenize(text: str) -> list[str]:
-    words = re.findall(r"[a-z0-9]+", text.lower())
+    words = re.findall(r"[a-z0-9]+", text.lower().replace("wi-fi", "wifi"))
     out: list[str] = []
     for w in words:
         if w in STOPWORDS or len(w) < 2:
