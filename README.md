@@ -14,7 +14,7 @@ Built for the reality of a hospital or clinic: users are doctors and nurses betw
 | *"New phone, Authenticator not working"* | Shows MFA re-registration steps and a **Security info** button. |
 | *"Epic says my session is already in use"* | Finds the matching Confluence sections and has Claude write 3–5 short steps, with a link to the source page. |
 | *"Labels print blank and the patient is waiting"* | Detects urgency and puts **🚨 Blocking patient care** first. That button opens an urgent Jira ticket and alerts the on-call channel. |
-| *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it.** Nothing is sent to the AI or stored. With an admin token set (`SLACK_USER_TOKEN`), the bot **deletes the message** and privately sends the sender a redacted copy to repost; otherwise it privately asks them to delete it. |
+| *"Patient John Smith DOB 03/04/1961 can't log in"* | **Blocks it** when it matches a PHI pattern. Nothing is sent to the AI or stored. In a channel with an admin token set (`SLACK_USER_TOKEN`), the bot **deletes the message** and privately sends the sender a redacted copy to repost; otherwise it privately asks them to delete it. |
 | *"What's the max dose of…"* | Declines: it's an IT bot, not a clinical tool. |
 | *"Outlook keeps crashing when I open attachments"* (not in the docs) | Doesn't guess. Opens a Jira ticket itself and replies: *"I couldn't find a guide for this, so I've created a ticket for you: ITS-123. The IT team will follow up directly in the ticket."* |
 
@@ -32,14 +32,16 @@ Only the person who asked can resolve by reply, and replies like "thanks but it'
 
 **No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread when the message matches the knowledge base or describes an IT problem (which gets a ticket if the docs don't cover it). It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
 
-The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, top topics, urgent escalations, and PHI blocks.
+The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, confirmed fixes, top topics, urgent escalations, and PHI blocks.
+
+**About "solved without a ticket":** it's an estimate of ticket deflection, not proof that problems were fixed. It counts every answered question that didn't become a ticket, which includes people who gave up, called the Service Desk, or never replied. The "Confirmed fixed" count (✅ button or a "that worked" reply) is the lower bound; the real resolution rate is somewhere between the two.
 
 ## How it works
 
 ```mermaid
 flowchart LR
     U[Clinician in Slack<br/>DM · channel message · @mention · /ithelp] --> P{PHI check}
-    P -- looks like patient data --> W[Message deleted + private redacted copy<br/>nothing sent to AI or stored]
+    P -- matches a PHI pattern --> W[Private warning; message deleted if admin token set<br/>nothing sent to AI or stored]
     P -- clean --> R{Router}
     R -- password / MFA --> Q[Instant self-service buttons]
     R -- clinical --> D[Polite decline]
@@ -56,7 +58,7 @@ flowchart LR
 |---|---|---|
 | Slack app | `app.py`, `helpdesk/handlers.py`, `helpdesk/slack_ui.py` | Bolt for Python over **Socket Mode**: no public URL or inbound firewall rule needed. Posts replies, adds status reactions, deletes PHI messages with the optional admin token |
 | Decision flow | `helpdesk/service.py` | Slack-independent, so it's fully unit-tested |
-| PHI guard | `helpdesk/phi.py` | MRN, DOB, SSN, patient names, patient-linked dates and phones |
+| PHI guard | `helpdesk/phi.py` | **Pattern-based** (regular expressions, no AI): MRN, DOB, SSN, patient names, patient-linked dates and phones. Catches the common formats, not every way PHI can be written |
 | Router | `helpdesk/router.py` | Password, MFA, clinical, urgent, "describes an IT problem" and "that worked" detection with rules (fast, free, predictable) |
 | Knowledge base | `helpdesk/knowledge.py`, `helpdesk/confluence.py` | Loads a Confluence space (REST v2) or local Markdown, splits pages by heading, ranks sections with BM25, refreshes hourly |
 | AI answers | `helpdesk/llm.py` | Claude with **structured output** (answer, confidence, cited passages, needs-human flag). Falls back to the best article if the API is down |
@@ -68,7 +70,7 @@ flowchart LR
 
 - **Retrieval first, AI second.** Claude only sees the passages the search found and is told to say "not in the docs" rather than guess. Wrong IT advice in a hospital costs time at the bedside.
 - **The top requests skip the AI.** Password and MFA questions are most of a helpdesk's volume. They get an instant, fixed answer with the right link, which is faster, cheaper and can't hallucinate.
-- **PHI is stopped at the door.** The check runs before routing, search, logging or any API call, including on replies inside threads. In a channel the message is deleted and the warning is ephemeral, so only the sender sees it, where they're looking.
+- **PHI is stopped at the door.** The check runs before routing, search, logging or any API call, including on replies inside threads. It is pattern-based, so it can miss PHI written in an unusual way (a name without the word "patient", a date spelled out) and can occasionally flag harmless text; it reduces risk but isn't a guarantee, which is why the production plan below keeps it as a second layer behind a BAA. Deletion is conditional: the bot deletes the message only in channels, only when `SLACK_USER_TOKEN` is set, and only if Slack accepts the delete. Otherwise (DMs, no token, or a failed delete) the message stays and the sender is privately asked to delete it. Either way the warning is ephemeral, so only the sender sees it.
 - **Humans stay one tap away.** Every reply has the ticket and urgent buttons, and anything that sounds urgent puts escalation first.
 - **Fails safe.** If Claude or Confluence is unreachable, the bot still answers from the closest article or local docs. If Jira fails, it gives the Service Desk phone number.
 
