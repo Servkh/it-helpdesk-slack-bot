@@ -101,7 +101,7 @@ Invite the bot to a channel (`/invite @IT Helpdesk`) and just type the problem t
 Socket Mode makes only outbound connections, so the bot needs no public URL or open port. It runs on Cloudflare Containers from the same `Dockerfile`:
 
 - `wrangler.jsonc` builds the image and binds it to a Durable Object.
-- `cloudflare/worker.ts` keeps exactly one container running: a Durable Object alarm every 30 seconds starts it if it isn't running (first deploy, crash, host restart), restarts it when the code or any setting changes (deploy or `wrangler secret put`), and refreshes its inactivity timeout. A 2-minute Cron Trigger re-arms the alarm. `GET /status` reports whether it is running and on which version, never settings.
+- `cloudflare/worker.ts` keeps exactly one container running: a Durable Object alarm every 30 seconds starts it if it isn't running (first deploy, crash, host restart), restarts it when the code or any setting changes (deploy or `wrangler secret put`; Cloudflare takes about 5 minutes to roll new code into the running Durable Object), and refreshes its inactivity timeout. A 2-minute Cron Trigger re-arms the alarm. `GET /status` reports whether it is running and on which version, never settings.
 - Settings are Worker secrets, passed to the container as environment variables.
 
 ```bash
