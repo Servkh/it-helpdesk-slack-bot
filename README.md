@@ -20,6 +20,16 @@ Built for the reality of a hospital or clinic: users are doctors and nurses betw
 
 Every answer ends with **✅ That fixed it / 🎫 Still stuck, open a ticket / 🚨 Blocking patient care**. The ticket includes the question, what the bot already suggested, and a link back to the Slack thread, so the user never has to repeat themselves.
 
+**Reactions show how each question ended**, so anyone scanning `#it-help` can see status without opening threads:
+
+| Outcome | Reaction on the question | Triggered by |
+|---|---|---|
+| Resolved | ✅ | **That fixed it**, or the asker replying in the bot's thread with "that worked", "all good now", "perfect", "thanks"… |
+| Ticket opened | 🎫 | **Still stuck**, or an automatic ticket when the docs don't cover the problem |
+| Urgent | 🚨 | **Blocking patient care**, or an automatic ticket for an urgent message |
+
+Only the person who asked can resolve by reply, and replies like "thanks but it's still not working" don't count. A resolving reply also switches the answer's buttons to "Marked as resolved" and updates the metrics.
+
 **No @mention needed in IT channels.** Invite the bot to a channel like `#it-help` and people can just type their problem. The bot replies in a thread when the message matches the knowledge base or describes an IT problem (which gets a ticket if the docs don't cover it). It stays silent on small talk ("thanks!", "lunch is here"), clinical chatter, and conversations inside threads, so it doesn't clutter the channel. Set `AUTO_ANSWER=off` to answer only @mentions.
 
 The **App Home** tab gives everyone quick-action buttons. IT admins also see a dashboard: number of questions, % solved without a ticket, top topics, urgent escalations, and PHI blocks.
@@ -29,34 +39,36 @@ The **App Home** tab gives everyone quick-action buttons. IT admins also see a d
 ```mermaid
 flowchart LR
     U[Clinician in Slack<br/>DM · channel message · @mention · /ithelp] --> P{PHI check}
-    P -- looks like patient data --> W[Private warning<br/>nothing sent or stored]
+    P -- looks like patient data --> W[Message deleted + private redacted copy<br/>nothing sent to AI or stored]
     P -- clean --> R{Router}
     R -- password / MFA --> Q[Instant self-service buttons]
     R -- clinical --> D[Polite decline]
     R -- IT question --> S[BM25 search over<br/>Confluence sections]
     S --> C[Claude: answer only from<br/>retrieved passages, cite them]
     Q & C --> F{User feedback}
-    F -- ✅ --> OK[Resolved, counted as deflected]
-    F -- 🎫 --> J[Jira / JSM ticket]
-    F -- 🚨 --> JU[Urgent ticket + on-call alert]
+    C -- not in the docs --> J
+    F -- ✅ button or 'that worked' reply --> OK[✅ Resolved, counted as deflected]
+    F -- 🎫 --> J[🎫 Jira / JSM ticket]
+    F -- 🚨 --> JU[🚨 Urgent ticket + on-call alert]
 ```
 
 | Piece | File | Notes |
 |---|---|---|
-| Slack app | `app.py`, `helpdesk/handlers.py` | Bolt for Python over **Socket Mode**: no public URL or inbound firewall rule needed |
+| Slack app | `app.py`, `helpdesk/handlers.py`, `helpdesk/slack_ui.py` | Bolt for Python over **Socket Mode**: no public URL or inbound firewall rule needed. Posts replies, adds status reactions, deletes PHI messages with the optional admin token |
 | Decision flow | `helpdesk/service.py` | Slack-independent, so it's fully unit-tested |
 | PHI guard | `helpdesk/phi.py` | MRN, DOB, SSN, patient names, patient-linked dates and phones |
-| Router | `helpdesk/router.py` | Password, MFA, clinical and urgent detection with rules (fast, free, predictable) |
+| Router | `helpdesk/router.py` | Password, MFA, clinical, urgent, "describes an IT problem" and "that worked" detection with rules (fast, free, predictable) |
 | Knowledge base | `helpdesk/knowledge.py`, `helpdesk/confluence.py` | Loads a Confluence space (REST v2) or local Markdown, splits pages by heading, ranks sections with BM25, refreshes hourly |
 | AI answers | `helpdesk/llm.py` | Claude with **structured output** (answer, confidence, cited passages, needs-human flag). Falls back to the best article if the API is down |
 | Tickets | `helpdesk/jira.py` | Jira Cloud REST v3. Works with Jira Software or Jira Service Management projects |
 | Metrics | `helpdesk/analytics.py` | SQLite. Stores outcome and topic only, **never question text**, and hashes user IDs |
+| Hosting | `Dockerfile`, `wrangler.jsonc`, `cloudflare/worker.ts` | One always-on container on Cloudflare Containers, supervised by a Durable Object |
 
 ### Design decisions
 
 - **Retrieval first, AI second.** Claude only sees the passages the search found and is told to say "not in the docs" rather than guess. Wrong IT advice in a hospital costs time at the bedside.
 - **The top requests skip the AI.** Password and MFA questions are most of a helpdesk's volume. They get an instant, fixed answer with the right link, which is faster, cheaper and can't hallucinate.
-- **PHI is stopped at the door.** The check runs before routing, search, logging or any API call. In a channel, the warning is ephemeral, so only the sender sees it.
+- **PHI is stopped at the door.** The check runs before routing, search, logging or any API call, including on replies inside threads. In a channel the message is deleted and the warning is ephemeral, so only the sender sees it, where they're looking.
 - **Humans stay one tap away.** Every reply has the ticket and urgent buttons, and anything that sounds urgent puts escalation first.
 - **Fails safe.** If Claude or Confluence is unreachable, the bot still answers from the closest article or local docs. If Jira fails, it gives the Service Desk phone number.
 
@@ -80,6 +92,7 @@ python scripts/ask.py "Epic says my session is already in use" # with Claude (ne
 2. **Basic Information → App-Level Tokens**: create a token with `connections:write`, and put it in `SLACK_APP_TOKEN`.
 3. **Install App** to the workspace, then copy the Bot User OAuth Token into `SLACK_BOT_TOKEN`.
 4. Optional: create `#it-oncall`, invite the bot, and put the channel ID in `ONCALL_CHANNEL`.
+5. Optional, so the bot can delete messages that contain patient data: a **workspace admin** installs the app (the manifest requests the user scope `chat:write`) and puts the **User OAuth Token** (`xoxp-…`) in `SLACK_USER_TOKEN`. Bots can't delete other people's messages; this token is used only for `chat.delete` on flagged messages. Without it, the bot asks the sender to delete the message.
 
 ### 4. Claude
 Add `ANTHROPIC_API_KEY` from [console.anthropic.com](https://console.anthropic.com). The default model is `claude-opus-5-5` at low effort, which is fast enough for chat.
@@ -88,7 +101,7 @@ Add `ANTHROPIC_API_KEY` from [console.anthropic.com](https://console.anthropic.c
 Without these, the bot reads `kb/*.md` and shows the phone number instead of opening tickets.
 1. Create an API token at [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens), then fill in the `ATLASSIAN_*`, `CONFLUENCE_*` and `JIRA_*` settings.
 2. `python scripts/seed_confluence.py` publishes the sample articles to your Confluence space.
-3. Create a Jira project (key `ITHELP`, or whatever you set in `JIRA_PROJECT_KEY`).
+3. Create a Jira project (Jira Software or Service Management) and set its key in `JIRA_PROJECT_KEY` (the sample uses `ITS`).
 
 ### 6. Start
 ```bash
@@ -116,11 +129,12 @@ Stop any local copy afterwards so only one instance answers. Container disks are
 ```bash
 pytest -q
 ```
-65 tests cover PHI detection, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, staying quiet on channel chatter, and the full flow. They use fakes, so they run offline in under a second.
+84 tests cover PHI detection and redaction, routing, search quality on real questions, Confluence parsing, Claude response handling (structured output, refusals, outages), ticket payloads, automatic tickets for questions the docs don't cover, and staying quiet on channel chatter. `tests/test_handlers.py` drives the real Slack handlers with a fake Slack client: where the PHI warning appears, message deletion with a redacted copy, status reactions, and which thread replies count as "resolved". Everything uses fakes, so the suite runs offline in about a second.
 
 ## Production next steps
 - Use AI under a HIPAA BAA (Claude through AWS Bedrock or the Anthropic API with a signed BAA) and keep the PHI guard as a second layer.
 - Swap BM25 for vector search once the wiki grows past a few hundred pages.
 - Use Jira Service Management request types and SLAs, and look up the reporter by email.
 - Add status checks ("Is Epic down?") from the monitoring tool.
-- Deploy as a container with secrets in a vault, plus SSO-restricted admin metrics.
+- Move analytics from the container's SQLite to D1 or Postgres so they survive restarts, and restrict the admin metrics with SSO.
+- Keep the thread-to-question map (used for "that worked" replies) in a shared store if the bot ever runs more than one instance.
